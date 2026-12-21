@@ -975,7 +975,7 @@ async function runPatientImport(f){
  render();
 }
 function pimpHTML(){
- const box=`<div class="card clinic"><h3>Import from photo or file</h3><p>Take a photo of the document for this page (clinic note, radiology, biopsy, MDT outcome, operative or pathology report), or choose a PDF, text, Excel or CSV file. The app reads it <b>on this phone</b> and fills in the fields straight away. Nothing is uploaded.</p><div class="bar"><label class="btn pri">📷 Photo or file<input type="file" id="f_pat" accept="image/*,.pdf,.txt,.csv,.xlsx,.xls,text/plain" hidden></label></div>`;
+ const box=`<div class="card clinic"><h3>Import from photo or file</h3><p>Tap Take photo to open the camera, or Choose file. Photograph the document for this page (clinic note, radiology, biopsy, MDT outcome, operative or pathology report), or choose a PDF, text, Excel or CSV file. The app reads it <b>on this phone</b> and fills in the fields straight away. Nothing is uploaded.</p><div class="bar"><label class="btn pri">📷 Take photo<input type="file" id="f_cam" accept="image/*" capture="environment" hidden></label><label class="btn">📎 Choose file<input type="file" id="f_pat" accept="image/*,.pdf,.txt,.csv,.xlsx,.xls,text/plain" hidden></label></div>`;
  if(!pimp)return box+'</div>';
  let h=box+`<p id="pimpst" class="hint" style="font-weight:600">${esc(pimp.status)}</p>`;
  if(pimp.prev)h+=`<p class="hint">${esc(pimp.items.map(it=>it.label.replace(/ \(.*\)$/,'')).join(', '))}</p><div class="bar"><button type="button" id="pimpundo">Undo import</button><button type="button" id="pimpx">Done</button></div><p class="hint">Always check imported values against the source document.</p>`;
@@ -1032,7 +1032,7 @@ document.addEventListener('click',e=>{
 });
 const onField=e=>{
  const t=e.target;
- if(t.type==='file'){if(e.type==='change'){if(t.id==='f_pat'){const f=t.files&&t.files[0];if(f)runPatientImport(f)}else onFile(t)}return}
+ if(t.type==='file'){if(e.type==='change'){if(t.id==='f_pat'||t.id==='f_cam'){const f=t.files&&t.files[0];if(f)runPatientImport(f)}else onFile(t)}return}
  if(t.dataset.pi!=null){pimp.items[t.dataset.pi].on=t.checked;const g=$('pimpgo');if(g){const n=pimp.items.filter(x=>x.on).length;g.textContent=`Fill in ${n} item${n===1?'':'s'}`}return}
  if(t.id&&t.id.startsWith('d_')){const d=getJ(DKEY);d[t.id.slice(2)]=t.type==='checkbox'?t.checked:t.value;putJ(DKEY,d);return}
  if(t.id==='s_clin'||t.id==='s_dept'){const d=getJ(SKEY);d[t.id.slice(2)]=t.value;putJ(SKEY,d);return}
