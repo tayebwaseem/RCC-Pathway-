@@ -684,7 +684,7 @@ function navHTML(){
 function homeBody(s){
  const nxt=TABS.find(t=>!tabDone(t.k,s))||TABS[4];
  const [a,b]=statusLine(s).split('\n');
- return `<div class="stage"><b>${esc(a)}</b><span>${esc(b||'Enter history, examination and radiology to place the patient on the pathway.')}</span></div>
+ return pimpHTML()+`<div class="stage"><b>${esc(a)}</b><span>${esc(b||'Enter history, examination and radiology to place the patient on the pathway.')}</span></div>
  <div class="bar" style="margin:0 0 16px"><button class="pri" type="button" data-tab="${nxt.k}">${tabDone('demo',s)&&tabDone('clin',s)?'Continue':'Start'} pathway: ${esc(nxt.t)} ›</button></div>
  <div class="tiles">${TABS.map((t,i)=>`<button type="button" class="tile ${tabDone(t.k,s)?'done':''}" data-tab="${t.k}"><b>${tabDone(t.k,s)?'✓ ':''}${i+1}. ${esc(t.t)}</b><span>${esc(t.d)}</span></button>`).join('')}</div>
  <div class="bar" style="margin-top:24px"><button type="button" id="del">${delArm?'Press again to delete this patient':'Delete patient'}</button></div>`;
@@ -841,6 +841,109 @@ function setPage(){
  <fieldset><legend>Install on iPhone</legend><p>Open this app in Safari, tap Share, then Add to Home Screen. It opens full screen from the RCC icon and works offline.</p></fieldset>
  <fieldset><legend>About</legend><p>Follows the KAMC Renal Cell Carcinoma clinical practice guideline (revised draft, December 2026): EAU 2026, AUA 2021, NCCN and SOS/SUA 2017. Values marked [confirm locally] in the guideline are proposed defaults.</p><p class="hint">Decision support only. The treating consultant and MDT make the final decision; TrakCare remains the record.</p></fieldset></main>`;
 }
+// ---------- import a photo or file into one patient (all on the phone) ----------
+let pimp=null; // {status, items:[{id,label,value,show,on}], text}
+const loadScript=(src,name)=>window[name]?Promise.resolve(window[name]):new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=()=>ok(window[name]);s.onerror=()=>no(new Error('Could not load the reader (needs internet the first time).'));document.head.appendChild(s)});
+async function fileText(f,prog){
+ if(/^image\//.test(f.type)||/\.(jpe?g|png|heic|webp)$/i.test(f.name)){
+  const T=await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js','Tesseract');
+  const w=await T.createWorker('eng',1,{logger:m=>{if(m.status==='recognizing text')prog(`Reading photo… ${Math.round(m.progress*100)}%`);else prog('Preparing the photo reader…')}});
+  const r=await w.recognize(f);await w.terminate();return r.data.text;
+ }
+ if(/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name)){
+  const L=await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js','pdfjsLib');
+  L.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const doc=await L.getDocument({data:await f.arrayBuffer()}).promise;let t='';
+  for(let i=1;i<=doc.numPages;i++){prog(`Reading PDF page ${i} of ${doc.numPages}…`);const c=await(await doc.getPage(i)).getTextContent();t+=c.items.map(x=>x.str+(x.hasEOL?'\n':' ')).join('')+'\n'}
+  if(t.trim().length<20)throw new Error('This PDF is a scanned image. Take a photo of the page instead.');return t;
+ }
+ if(/\.(csv|xlsx|xls)$/i.test(f.name))return{rows:await readRows(f)};
+ return await f.text();
+}
+const NEG=/\b(no|not|without|negative for|denies|denied|free of|absent)\b[^.;\n]{0,25}$/i;
+function grab(t,re,fn){const m=re.exec(t);if(!m)return null;if(NEG.test(t.slice(Math.max(0,m.index-40),m.index)))return null;return fn?fn(m):m[1]}
+const has=(t,re)=>grab(t,new RegExp(re.source,re.flags.replace('g','')),()=>true)===true;
+const ROMAN={i:'1',ii:'2',iii:'3',iv:'4',v:'5'};
+function extract(text){
+ const t=text.replace(/\r/g,'').replace(/[ \t]+/g,' ');const o={};
+ o.name=grab(t,/(?:patient(?:'s)?\s*name|name\s*of\s*patient|\bname)\s*[:\-]\s*([A-Za-z\u0600-\u06FF][A-Za-z\u0600-\u06FF .'-]{2,50}?)(?=\s*(?:\n|MRN|age|sex|gender|dob|date|$|,|\|))/i);
+ o.mrn=grab(t,/(?:MRN|M\.R\.N|medical record\s*(?:no|number|#)|file\s*(?:no|number)|hospital\s*(?:no|number))\.?\s*[:#\-]?\s*([A-Z0-9][A-Z0-9-]{3,14})/i);
+ o.age=grab(t,/\bage\s*[:\-]?\s*(\d{1,3})\b/i)||grab(t,/\b(\d{1,3})\s*[- ]?(?:years?|yrs?|y\/o|yo)\b/i);
+ if(o.age&&(+o.age<10||+o.age>110))delete o.age;
+ o.refh=grab(t,/referred\s*(?:from|by)\s*[:\-]?\s*([A-Za-z\u0600-\u06FF][A-Za-z\u0600-\u06FF .&'-]{2,60}?)(?=\s+with\b|\s+for\b|[,.;\n]|$)/i);
+ if(has(t,/\b(female|woman|lady|mrs|ms)\b/i))o.sex='f';else if(has(t,/\b(male|man|gentleman|mr)\b/i))o.sex='m';
+ // presentation
+ if(has(t,/incidental/i))o.pres='inc';else if(has(t,/ha?ematuria/i))o.pres='haem';else if(has(t,/flank pain|loin pain/i))o.pres='pain';else if(has(t,/palpable mass/i))o.pres='mass';
+ // scores
+ o.ecog=grab(t,/ECOG\s*(?:PS|performance status)?\s*[:=\-]?\s*([0-4])\b/i);
+ const asa=grab(t,/\bASA\s*(?:class|grade|score|status|physical status)?\s*[:=\-]?\s*(IV|V|I{1,3}|[1-5])\b/i);if(asa)o.asa=ROMAN[asa.toLowerCase()]||asa;
+ o.cfs=grab(t,/(?:\bCFS|clinical frailty(?: scale)?)\s*(?:score)?\s*[:=\-]?\s*([1-9])\b/i);
+ o.wt=grab(t,/(?:weight|\bwt)\s*[:=\-]?\s*(\d{2,3}(?:\.\d+)?)\s*kg/i)||grab(t,/\b(\d{2,3}(?:\.\d+)?)\s*kg\b/i);
+ const ht=grab(t,/(?:height|\bht)\s*[:=\-]?\s*(\d(?:\.\d+)?\s*m\b|\d{3}\s*cm)/i);if(ht)o.ht=/m$/.test(ht.trim())&&!/cm/.test(ht)?String(Math.round(parseFloat(ht)*100)):ht.replace(/\D/g,'');
+ o.bmi=grab(t,/\bBMI\s*[:=\-]?\s*(\d{2}(?:\.\d+)?)/i);
+ o.egfr=grab(t,/e?GFR\s*[:=\-]?\s*(\d{1,3}(?:\.\d+)?)/i);
+ o.crcl=grab(t,/(?:CrCl|creatinine clearance)\s*[:=\-]?\s*(\d{1,3})/i);
+ if(has(t,/ex[- ]?smoker|former smoker|quit smoking/i))o.smoke='ex';else if(has(t,/non[- ]?smoker|never smoked/i))o.smoke='never';else if(has(t,/\bsmoker\b|smokes|pack[- ]?years?/i))o.smoke='cur';
+ // comorbidities and drugs
+ if(has(t,/\b(IHD|CAD|ischa?emic heart|coronary artery disease|heart failure|CHF|atrial fibrillation|\bAF\b|valv(e|ular) disease|stent)\b/i))o.cardiac=true;
+ if(has(t,/\b(OSA|obstructive sleep apn)/i))o.osa=true;
+ if(has(t,/(previous|history of|prior|h\/o)\s*(DVT|PE|VTE|pulmonary embol|deep vein)/i))o.prevvte=true;
+ if(has(t,/solitary kidney|single kidney|nephrectomy in the past|post[- ]nephrectomy contralateral/i))o.solk=true;
+ if(has(t,/proteinuria/i))o.prot=true;
+ if(has(t,/family history of (renal|kidney)|(father|mother|brother|sister|sibling)[^.\n]{0,30}(renal|kidney) (cancer|cell carcinoma|tumou?r)/i))o.fam=true;
+ if(has(t,/\b(diabet|DM\b|T2DM|T1DM|insulin|metformin)/i))o.dm=true;
+ if(has(t,/(penicillin|beta[- ]?lactam|cephalosporin)\s*allerg|allerg\w*\s*(to\s*)?(penicillin|beta[- ]?lactam|cephalosporin)/i))o.blal=true;
+ if(has(t,/warfarin|coumadin/i))o.at='warf';else if(has(t,/dabigatran|pradaxa/i))o.at='dabi';else if(has(t,/apixaban|eliquis|rivaroxaban|xarelto|edoxaban/i))o.at='xa';else if(has(t,/prasugrel/i))o.at='pras';else if(has(t,/clopidogrel|plavix|ticagrelor|brilinta/i))o.at='clop';else if(has(t,/aspirin|\bASA\s*\d{2,3}\s*mg/i))o.at=has(t,/stent/i)?'asp':'aspl';
+ if(has(t,/ertugliflozin/i))o.sglt='e';else if(has(t,/empagliflozin|dapagliflozin|canagliflozin|jardiance|forxiga|invokana/i))o.sglt='s';
+ // imaging
+ if(has(t,/\bMRI\b|magnetic resonance/i)&&!has(t,/\bCT\b/))o.imgm='mri';
+ if(has(t,/bilateral (renal )?(mass|lesion|tumou?r)s?|both kidneys/i)){o.side='b';o.bilat=true}else if(has(t,/(right|rt\.?)\s*(kidney|renal|upper pole|lower pole|interpolar)/i))o.side='r';else if(has(t,/(left|lt\.?)\s*(kidney|renal|upper pole|lower pole|interpolar)/i))o.side='l';
+ if(has(t,/multifocal|multiple (renal )?(masses|lesions|tumou?rs)/i))o.bilat=true;
+ if(has(t,/angiomyolipoma|\bAML\b/i))o.lesion='aml';else if(has(t,/oncocytoma/i))o.lesion='onco';else if(has(t,/bosniak\s*(?:category\s*)?(IV|4)\b/i))o.lesion='b4';else if(has(t,/bosniak\s*(?:category\s*)?(III|3)\b/i))o.lesion='b3';else if(has(t,/(enhancing|solid)\s*(renal\s*)?(mass|lesion|tumou?r)|renal cell carcinoma|\bRCC\b/i))o.lesion='solid';
+ // largest dimension near a mass word
+ const mm=/(mass|lesion|tumou?r|neoplasm|SOL)[^.\n]{0,80}?(\d+(?:\.\d+)?)\s*(?:[x×*]\s*(\d+(?:\.\d+)?)\s*)?(?:[x×*]\s*(\d+(?:\.\d+)?)\s*)?(cm|mm)\b|(\d+(?:\.\d+)?)\s*(?:[x×*]\s*(\d+(?:\.\d+)?)\s*)?(?:[x×*]\s*(\d+(?:\.\d+)?)\s*)?(cm|mm)\b[^.\n]{0,40}?(mass|lesion|tumou?r)/i.exec(t);
+ if(mm){const nums=(mm[1]?[mm[2],mm[3],mm[4]]:[mm[6],mm[7],mm[8]]).filter(Boolean).map(Number);const u=mm[1]?mm[5]:mm[9];let v=Math.max(...nums);if(/mm/i.test(u))v=v/10;if(v>0&&v<40)o.size=String(+v.toFixed(1))}
+ o.renal=grab(t,/R\.?\s?E\.?\s?N\.?\s?A\.?\s?L\.?\s*(?:nephrometry)?\s*(?:score)?\s*(?:of|[:=\-])?\s*(\d{1,2})/i);if(o.renal&&(+o.renal<4||+o.renal>12))delete o.renal;
+ if(has(t,/(atri(al|um)|supradiaphragmatic|above the diaphragm)[^.\n]{0,30}thromb|thromb[^.\n]{0,40}(right atri|above the diaphragm|supradiaphragm)/i))o.ext='ivca';
+ else if(has(t,/(IVC|inferior vena cava)[^.\n]{0,30}thromb|thromb[^.\n]{0,30}(IVC|inferior vena cava)/i))o.ext='ivcb';
+ else if(has(t,/renal vein[^.\n]{0,30}thromb|thromb[^.\n]{0,30}renal vein/i))o.ext='rv';
+ else if(has(t,/(adrenal invasion|invad\w* (the )?(ipsilateral )?adrenal|beyond gerota|gerota'?s fascia (invasion|breach))/i))o.ext='t4';
+ else if(has(t,/(perinephric|perirenal|renal sinus|sinus) fat (invasion|stranding with invasion|infiltration)|invad\w* (the )?(perinephric|perirenal|sinus) fat/i))o.ext='fat';
+ const tnm=/\bc?T(1a|1b|2a|2b|3a|3b|3c|4|1|2|3)\s*,?\s*N([0x1])\s*,?\s*M([01])\b/i.exec(t);
+ if(tnm){o.cn=tnm[2]==='1'?'1':'0';o.cm=tnm[3];const T=tnm[1].toLowerCase();if(!o.ext){if(T==='3c')o.ext='ivca';else if(T==='3b')o.ext='ivcb';else if(T==='4')o.ext='t4'}}
+ else{if(has(t,/(enlarged|pathological|suspicious|metastatic)\s*(para-?aortic|retroperitoneal|hilar|regional)?\s*(lymph )?nodes?|lymphadenopathy/i))o.cn='1';if(has(t,/(lung|pulmonary|bone|osseous|liver|hepatic|brain|adrenal) metastas|metastatic disease|distant metastas/i))o.cm='1'}
+ if(has(t,/brain metastas|cerebral metastas/i))o.brain=true;
+ // histology
+ if(has(t,/clear[- ]cell/i))o.hist='cc';else if(has(t,/papillary/i))o.hist='pap';else if(has(t,/chromophobe/i))o.hist='chr';else if(has(t,/collecting duct|medullary carcinoma/i))o.hist='cdm';
+ if(has(t,/sarcomatoid/i))o.sarc=true;
+ for(const k of Object.keys(o))if(o[k]==null||o[k]==='')delete o[k];
+ return o;
+}
+const showVal=(id,v)=>{const x=ALL.find(f=>f.id===id);if(!x)return String(v);if(x.t==='chk')return v?'Yes':'No';if(x.t==='sel'){const op=x.o.find(o=>o[0]===v);return op?op[1]:String(v)}return String(v)};
+async function runPatientImport(f){
+ pimp={status:'Reading '+f.name+'…',items:[]};render();
+ const prog=m=>{pimp.status=m;const e=$('pimpst');if(e)e.textContent=m};
+ try{
+  const r=await fileText(f,prog);let o={};
+  if(r&&r.rows){const R=r.rows;if(R.length<2)throw new Error('The file has no data rows.');const head=R[0].map(norm);const row=R.slice(1).find(x=>x.some(v=>String(v).trim()))||[];
+   head.forEach((h,i)=>{let k=null;for(const[kk,arr]of Object.entries(SYN))if(arr.includes(h))k=kk;if(!k){const fx=ALL.find(x=>norm(x.id)===h||norm(x.l)===h);k=fx&&fx.id}if(!k)return;let v=row[i];if(k==='sex'){const n=norm(v);v=/^(m|male)$/.test(n)?'m':/^(f|female)$/.test(n)?'f':''}else if(k==='eproc')v=PROCSYN[norm(v)]||'';else{const x=ALL.find(z=>z.id===k);v=x?coerce(x,v):v}if(v!==undefined&&v!=='')o[k]=v})}
+  else{o=extract(r);pimp.text=r}
+  if(o.wt&&o.ht&&!o.bmi){const w=+o.wt,h=+o.ht;if(w>0&&h>0)o.bmi=(w/((h/100)**2)).toFixed(1)}
+  const p=pat();
+  pimp.items=Object.entries(o).filter(([k])=>ALL.some(x=>x.id===k)||k==='bmi').map(([id,value])=>{const x=ALL.find(f=>f.id===id);const cur=p[id];return{id,label:x?x.l:id,value,cur,on:cur==null||cur===''||cur===false||cur===DEF[id]}});
+  if(pimp.text){const field=/impression|findings|ct |mri |ultrasound|radiolog/i.test(pimp.text)?'radrep':'hx';pimp.items.push({id:field,label:(field==='radrep'?'Radiology report':'History')+' (full imported text)',value:pimp.text.trim().slice(0,4000),cur:p[field],on:!p[field]})}
+  pimp.status=pimp.items.length?`Found ${pimp.items.length} item${pimp.items.length===1?'':'s'} in ${f.name}. Check them, then tap Fill in.`:'Nothing recognisable was found. Try a clearer photo, or a typed report.';
+ }catch(e){pimp.status=e.message||'Could not read the file.';pimp.items=[]}
+ render();
+}
+function pimpHTML(){
+ const box=`<div class="card clinic"><h3>Import from photo or file</h3><p>Take a photo of a clinic note, referral, radiology or pathology report, or choose a PDF, text, Excel or CSV file. The app reads it <b>on this phone</b> and fills in what it finds. Nothing is uploaded.</p><div class="bar"><label class="btn pri">📷 Photo or file<input type="file" id="f_pat" accept="image/*,.pdf,.txt,.csv,.xlsx,.xls,text/plain" hidden></label></div>`;
+ if(!pimp)return box+'</div>';
+ let h=box+`<p id="pimpst" class="hint" style="font-weight:600">${esc(pimp.status)}</p>`;
+ if(pimp.items.length){h+=`<ul class="ck">${pimp.items.map((it,i)=>`<li><label><input type="checkbox" data-pi="${i}"${it.on?' checked':''}> <span><b>${esc(it.label)}:</b> ${esc(it.id==='hx'||it.id==='radrep'?it.value.slice(0,140)+(it.value.length>140?'…':''):showVal(it.id,it.value))}${it.cur&&it.cur!==DEF[it.id]&&String(it.cur)!==String(it.value)?` <span class="hint">(now: ${esc(showVal(it.id,it.cur).slice(0,40))})</span>`:''}</span></label></li>`).join('')}</ul>
+ <div class="bar"><button type="button" class="pri" id="pimpgo">Fill in ${pimp.items.filter(x=>x.on).length} item${pimp.items.filter(x=>x.on).length===1?'':'s'}</button><button type="button" id="pimpx">Cancel</button></div><p class="hint">Always check imported values against the source document.</p>`}
+ return h+'</div>';
+}
 let summary='';
 function render(keepFocus){
  const app=$('app');const a=document.activeElement,aid=a&&a.id,ss=a&&a.selectionStart;
@@ -855,7 +958,7 @@ function render(keepFocus){
   else if(tab==='fu')body=`<div class="cols"><div><h2 style="margin-top:0">${esc(T.t)}</h2>${formHTML('fu',s)||'<p class="hint">Schedule from the procedure date and final pathology.</p>'}</div><div>${fuBody(s,o)}</div></div>`+navHTML();
   else{
    const side=tab==='mdt'?(hasImg(s)?stageBox(s,o.P)+optionsHTML(s,o.P)+o.mdt:'<p class="empty">Enter the radiology findings first.</p>'):tab==='post'?postSide(s):sidePanel(s);
-   body=`<div class="cols"><form id="f" autocomplete="off"><h2 style="margin-top:0">${esc(T.t)}</h2>${formHTML(tab,s)}</form><div>${side}</div></div>`+navHTML();
+   body=(tab==='demo'?pimpHTML():'')+`<div class="cols"><form id="f" autocomplete="off"><h2 style="margin-top:0">${esc(T.t)}</h2>${formHTML(tab,s)}</form><div>${side}</div></div>`+navHTML();
   }
   app.innerHTML=patientHeader(s)+`<main>${body}<p class="note">Decision support only, following the KAMC RCC guideline draft (December 2026). The treating consultant and MDT make the final decision; record every step in TrakCare. Saved on this device only.</p></main>`;
   const on=document.querySelector('.steps .on');on&&on.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -865,7 +968,7 @@ function render(keepFocus){
 
 // ---------- events ----------
 const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-const open=(id,t)=>{cur=id;tab=t||'home';delArm=false;render();window.scrollTo(0,0);snap()};
+const open=(id,t)=>{pimp=null;cur=id;tab=t||'home';delArm=false;render();window.scrollTo(0,0);snap()};
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return;
  if(b.dataset.view!=null){view=b.dataset.view;cur=null;delArm=false;ioMsg='';render();window.scrollTo(0,0);return}
@@ -876,6 +979,8 @@ document.addEventListener('click',e=>{
  if(b.dataset.open){open(b.dataset.open);return}
  if(b.id==='back'){cur=null;tab='home';render();window.scrollTo(0,0);snap();return}
  if(b.dataset.tab){if(tab==='demo'&&b.dataset.tab!=='demo'&&!pat().name){toast('Enter the patient name first');$('name')?.focus();return}tab=b.dataset.tab;delArm=false;render();window.scrollTo(0,0);snap();return}
+ if(b.id==='pimpx'){pimp=null;render();return}
+ if(b.id==='pimpgo'){const p=pat();let n=0;pimp.items.forEach(it=>{if(it.on){p[it.id]=it.value;n++}});if(p.wt&&p.ht){const w=+p.wt,h=+p.ht;if(w>0&&h>0)p.bmi=(w/((h/100)**2)).toFixed(1)}p.upd=Date.now();save();pimp=null;render();toast(`${n} item${n===1?'':'s'} filled in`);return}
  if(b.classList.contains('pick')){const p=pat();p['t_'+b.dataset.k]=!p['t_'+b.dataset.k];p.upd=Date.now();save();render();return}
  if(b.id==='del'){if(!delArm){delArm=true;render();return}db=db.filter(p=>p.id!==cur);save();cur=null;delArm=false;render();toast('Patient deleted');return}
  if(b.id==='io'){view='io';ioMsg='';resArm=false;render();window.scrollTo(0,0);return}
@@ -889,7 +994,8 @@ document.addEventListener('click',e=>{
 });
 const onField=e=>{
  const t=e.target;
- if(t.type==='file'){if(e.type==='change')onFile(t);return}
+ if(t.type==='file'){if(e.type==='change'){if(t.id==='f_pat'){const f=t.files&&t.files[0];if(f)runPatientImport(f)}else onFile(t)}return}
+ if(t.dataset.pi!=null){pimp.items[t.dataset.pi].on=t.checked;const g=$('pimpgo');if(g){const n=pimp.items.filter(x=>x.on).length;g.textContent=`Fill in ${n} item${n===1?'':'s'}`}return}
  if(t.id&&t.id.startsWith('d_')){const d=getJ(DKEY);d[t.id.slice(2)]=t.type==='checkbox'?t.checked:t.value;putJ(DKEY,d);return}
  if(t.id==='s_clin'||t.id==='s_dept'){const d=getJ(SKEY);d[t.id.slice(2)]=t.value;putJ(SKEY,d);return}
  if(t.id==='q'){q=t.value;render(true);return}
