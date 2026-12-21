@@ -114,7 +114,9 @@ td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertic
 .btn{display:inline-flex;align-items:center;font-size:15px;min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink);cursor:pointer}
 .btn.pri{background:var(--band);color:#fff;border-color:var(--band);font-weight:600}
 #printout{display:none}
-.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:12;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--bg);border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -4px 14px rgba(0,0,0,.06)}
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:12;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--bg);border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -4px 14px rgba(0,0,0,.06)}
+.kt{width:100%;border-collapse:collapse;font-size:14px}.kt th,.kt td{text-align:left;vertical-align:top;padding:6px 8px;border-bottom:1px solid var(--line)}.kt td:first-child{min-width:120px}
+.kpis{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));margin-top:12px}.kpi .big{font-size:34px;font-weight:700;margin:4px 0}.kpi.ok{border-left-color:#3f7a2a}.kpi.bad{border-left-color:#b3261e}
 .tabbar button{border:0;background:none;display:flex;flex-direction:column;align-items:center;gap:2px;min-height:54px;font-size:12px;color:var(--mute);padding:4px}
 .tabbar svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .tabbar button.on{color:var(--band);font-weight:600}
@@ -149,6 +151,7 @@ const TABS=[
  {k:'mdt',t:'MDT tumour board',d:'Outcome and decision (optional)'},
  {k:'eras',t:'ERAS orders',d:'Pre-, intra- and post-op orders, DVT timing'},
  {k:'post',t:'Surgery and pathology',d:'Procedure date and final pathology'},
+ {k:'onc',t:'Oncology / systemic therapy',d:'Adjuvant or metastatic, cycle dates, checks'},
  {k:'fu',t:'Follow-up',d:'Risk group and dated schedule'}];
 const F=[
  {tab:'demo',s:'Patient information',f:[
@@ -218,7 +221,7 @@ const F=[
   {id:'hd2',l:'Further actions',t:'hd'},
   ...Object.entries(ACT).map(([id,l])=>({id,l,t:'chk'}))]},
  {tab:'eras',s:'Surgery plan',f:[
-  {id:'opd',l:'Planned surgery date',t:'date'},
+  {id:'opd',l:'Planned surgery date',t:'date'},{id:'pdelay',l:'Delay requested by the patient (excluded from KPI 1)',t:'chk'},
   {id:'eproc',l:'Planned procedure',t:'sel',w:1,o:[['','From MDT decision'],['pn','Partial nephrectomy'],['rn','Radical nephrectomy'],['thr','RN with IVC / atrial thrombectomy'],['cn','Cytoreductive nephrectomy']]}]},
  {tab:'post',s:'Procedure',f:[
   {id:'sx',l:'Surgery / ablation date',t:'date'},
@@ -236,6 +239,15 @@ const F=[
  {tab:'post',s:'Post-operative MDT decision',sh:s=>s.proc&&s.proc!=='abl',f:[
   ...Object.entries(PACT).map(([id,l])=>({id,l,t:'chk'})),
   {id:'fuov',l:'Follow-up risk group',t:'sel',w:1,o:[['','As calculated'],['Low','Low (MDT decision)'],['Intermediate','Intermediate (MDT decision)'],['High','High (MDT decision)']]}]},
+ {tab:'onc',s:'Systemic therapy',f:[
+  {id:'sysi',l:'Indication',t:'sel',w:1,o:[['','Automatic (from MDT and pathology)'],['adj','Adjuvant pembrolizumab'],['met','Metastatic / unresectable'],['none','None']]},
+  {id:'sysd',l:'Treatment start date (cycle 1)',t:'date'},
+  {id:'sysdose',l:'Schedule',t:'sel',o:[['','Every 3 weeks'],['q6w','Every 6 weeks']]},
+  {id:'systox',l:'Toxicity grade ≥ 2 now',t:'chk'},{id:'sysprog',l:'Progression on imaging',t:'chk'}]},
+ {tab:'onc',s:'Baseline tests (order set)',f:[
+  {id:'b_lab',l:'CBC, renal, LFT, glucose',t:'chk'},{id:'b_end',l:'TSH/T4, cortisol',t:'chk'},{id:'b_inf',l:'Hepatitis B/C, HIV, TB (IGRA)',t:'chk'},
+  {id:'b_ecg',l:'ECG and blood pressure',t:'chk'},{id:'b_up',l:'Urine protein (TKI)',t:'chk'},{id:'b_card',l:'irAE alert card given; consent signed',t:'chk'}]},
+ {tab:'fu',s:'Outcome',f:[{id:'dod',l:'Date of death (any cause, for KPI 4)',t:'date'}]},
  {tab:'fu',s:'Metastatic disease status',sh:M1,f:[
   {id:'mstat',l:'Current situation',t:'sel',w:1,o:[['on','On systemic therapy'],['ned','No evidence of disease (complete response or metastasectomy)'],['brk','Treatment break / stopped'],['bsc','Best supportive care']]},
   {id:'mdate',l:'Date of current status',t:'date'},{id:'mecog',l:'ECOG now',t:'sel',w:1,o:[['','—'],['0','0 · Fully active, no restriction'],['1','1 · Restricted in strenuous activity, can do light work'],['2','2 · Self-care, up > 50% of waking hours, unable to work'],['3','3 · Limited self-care, in bed or chair > 50% of waking hours'],['4','4 · Completely disabled, no self-care']]},
@@ -267,7 +279,7 @@ const imdcGrp=n=>n===0?'favourable':n<=2?'intermediate':'poor';
 function referrals(s,plan){
  const R=[],age=num(s.age),eg=num(s.egfr),cfs=num(s.cfs),asa=num(s.asa),bmi=num(s.bmi),ecog=num(s.ecog);
  const gen=[];if(age!=null&&age<=46)gen.push('age ≤ 46');if(s.bilat)gen.push('bilateral or multifocal');if(s.fam)gen.push('family history / suggestive histology');
- if(gen.length)R.push({c:'clinic',h:'Clinical genetics',p:`Genetic counselling and germline testing (${gen.join(', ')}).`,w:'Clinical genetics',t:'appointment within 8 weeks',ev:'EAU: Strong; AUA 2021'});
+ if(gen.length)R.push({c:'clinic',h:'Clinical genetics',p:`Genetic counselling and germline testing (${gen.join(', ')}). In von Hippel-Lindau disease: surveillance until the largest tumour reaches 3 cm; consider belzutifan if not a surgical candidate.`,w:'Clinical genetics',t:'appointment within 8 weeks',ev:'EAU: Strong; AUA 2021'});
  const ne=[];if(eg!=null&&eg<45)ne.push(`eGFR ${eg}`);if(s.solk)ne.push('solitary kidney');if(s.bilat)ne.push('bilateral tumours');if(s.prot)ne.push('CKD with proteinuria');
  if(ne.length)R.push({c:'clinic',h:'Nephrology',p:`Referral criteria met (${ne.join(', ')}). Written assessment in TrakCare: CKD stage, optimisation, dialysis risk, contrast and fluid advice${eg!=null&&eg<30?', dialysis access planning':''}.`,w:'Nephrology',t:eg!=null&&eg<30?'seen within 7 days':'seen within 14 days',days:eg!=null&&eg<30?7:14,ev:'EAU: Weak; KAMC'});
  if(plan.surgical){const an=[];if(asa!=null&&asa>=3)an.push('ASA ≥ 3');if(cfs!=null&&cfs>=5)an.push('CFS ≥ 5');if(s.cardiac)an.push('cardiac disease');if(s.mets4)an.push('< 4 METs');if(s.osa)an.push('OSA');if(bmi!=null&&bmi>=40)an.push('BMI ≥ 40');if(plan.ivc)an.push('IVC/atrial thrombectomy: cardiac anaesthesia and ICU bed');
@@ -623,6 +635,7 @@ function compute(s){
  o.R=referrals(s,P);o.R.forEach(r=>txt.push(`Referral: ${r.h} — ${r.p}`));
  o.S=P.active.length?preSteps(s,P):[];
  o.C=[];const E=erasOrders(s,P);if(E){txt.push('ERAS orders — '+EPROC[E.proc]);E.S.forEach((x,i)=>{txt.push(x.h+(x.when?' ('+x.when+')':'')+':');x.i.forEach((t,j)=>txt.push(`  [${(s.eras||{})[i+'-'+j]?'x':' '}] ${t}`))})}
+ txt.push(...oncTxt(s));
  o.post='';if(s.proc&&!M1(s)){const t2=[];o.post=postFU(s,t2);txt.push(...t2)}
  o.txt=txt.join('\n');return o;
 }
@@ -641,6 +654,7 @@ function tabDone(k,s){
  if(k==='eras')return Object.values(s.eras||{}).some(Boolean);
  if(k==='path')return Object.keys(TL).some(t=>s['t_'+t]);
  if(k==='fu')return!!(s.proc||s.mdate);
+ if(k==='onc')return!!(s.sysd||s.sysi);
  return ids.some(i=>s[i]!==DEF[i]&&s[i]!==''&&s[i]!==false&&i!=='fit'&&i!=='imgm');
 }
 function statusLine(s){
@@ -689,6 +703,7 @@ function homeBody(s){
  return pimpHTML()+`<div class="stage"><b>${esc(a)}</b><span>${esc(b||'Enter history, examination and radiology to place the patient on the pathway.')}</span></div>
  <div class="bar" style="margin:0 0 16px"><button class="pri" type="button" data-tab="${nxt.k}">${tabDone('demo',s)&&tabDone('clin',s)?'Continue':'Start'} pathway: ${esc(nxt.t)} ›</button></div>
  <div class="tiles">${TABS.map((t,i)=>`<button type="button" class="tile ${tabDone(t.k,s)?'done':''}" data-tab="${t.k}"><b>${tabDone(t.k,s)?'✓ ':''}${i+1}. ${esc(t.t)}</b><span>${esc(t.d)}</span></button>`).join('')}</div>
+ ${careTeam(s)}
  <div class="bar" style="margin-top:24px"><button type="button" id="del">${delArm?'Press again to delete this patient':'Delete patient'}</button></div>`;
 }
 function sidePanel(s){
@@ -823,8 +838,133 @@ const putJ=(k,v)=>{const t=JSON.stringify(v);try{localStorage.setItem(k,t)}catch
 const DEFF=['refh','imgm','fit','pnf','smoke','appr'];
 const DEFX=[{id:'d_eproc',l:'Usual planned procedure for new surgical patients',src:'eproc'}];
 const withDefaults=p=>{const d=getJ(DKEY);for(const[k,v]of Object.entries(d))if(v!==''&&v!=null&&p[k]==null)p[k]=v;return p};
-const ICON={pat:'<path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 10a7 7 0 0 1 14 0M17 3.5a4 4 0 0 1 0 7.5M22 21a7 7 0 0 0-4-6.3"/>',io:'<path d="M12 3v12m0-12-4 4m4-4 4 4M4 17v3h16v-3"/>',def:'<path d="M6 3h9l3 3v15H6zM9 10h6M9 14h6M9 18h4"/>',set:'<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'};
-function tabBar(){const T=[['','pat','Patients'],['io','io','Import'],['def','def','Defaults'],['set','set','Settings']];
+const ICON={kpi:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',pat:'<path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 10a7 7 0 0 1 14 0M17 3.5a4 4 0 0 1 0 7.5M22 21a7 7 0 0 0-4-6.3"/>',io:'<path d="M12 3v12m0-12-4 4m4-4 4 4M4 17v3h16v-3"/>',def:'<path d="M6 3h9l3 3v15H6zM9 10h6M9 14h6M9 18h4"/>',set:'<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'};
+// ---------- oncology / systemic therapy (Figure 7) ----------
+const ROLES={
+ nav:['Cancer care navigator (nurse)','Registers on the RCC pathway, books every step, single contact, escalates delays','First clinic within 14 days of accepted referral'],
+ uro:['Urology consultant','Triage, clinic staging (cTNM, R.E.N.A.L., ECOG, CFS), MDT presentation, consent, surgery, post-op risk group','Surgery within 31 days of DTT'],
+ res:['Urology residents and fellows','Clinic template, order sets, readiness checklist, ERAS orders, discharge summary','Discharge summary on day of discharge'],
+ rad:['Diagnostic radiology','Multiphasic CT/MRI with structured report; presents imaging at MDT','Imaging within 14 days; report within 3 working days'],
+ ir:['Interventional radiology','Core biopsy (Section 1G), thermal ablation, embolisation','Biopsy within 14 days of request'],
+ path:['Pathology','CAP synoptic report: grade, subtype, sarcomatoid, necrosis, pT, margin','Biopsy 5, resection 10 working days'],
+ mdt:['MDT coordinator','Lists the patient at the Tuesday MDT, records the outcome form','First MDT after staging (within 14 days)'],
+ onc:['Medical oncology','Decides and delivers systemic therapy, manages irAE / TKI toxicity, assesses response','Clinic within 14 days of MDT; treatment within 31 days of DTT'],
+ rt:['Radiation oncology','SABR or palliative radiotherapy','Consultation within 14 days; cord compression same day'],
+ an:['Anaesthesia (pre-anaesthesia clinic)','Assessment, optimisation and fitness decision (Section 1K)','Seen within 14 days of DTT'],
+ neph:['Nephrology','Renal assessment and peri-operative renal advice (Section 1I)','Within 14 days (7 days if eGFR < 30)'],
+ card:['Cardiology / internal medicine','Cardiac risk optimisation, antithrombotic advice','Within 14 days of request'],
+ ph:['Clinical pharmacy','Medicines reconciliation, antithrombotic and diabetes plan, verifies systemic therapy','Before surgery and before each cycle'],
+ nur:['Nursing','Education, readiness and WHO checklists, ERAS ward care, discharge teaching, systemic therapy administration','Per pathway step'],
+ gen:['Clinical genetics','Counselling, germline and cascade testing','Appointment within 8 weeks'],
+ pal:['Palliative care','Symptom control, advance care planning, family support','Within 14 days (urgent within 72 h)'],
+ psy:['Psycho-oncology / social services','Psychological evaluation, social and financial support','On referral']};
+function careTeam(s){
+ const k=['nav','uro','res','rad','mdt','path','nur'];
+ if(hasImg(s)){
+  const P=decide(s,prePlan(s)),R=referrals(s,P).map(r=>r.h).join(' ');
+  if(biopsy(s,P).y||P.ablation)k.push('ir');
+  if(P.surgical)k.push('an','ph');
+  if(P.systemic||['adj','met'].includes(onc(s).ind))k.push('onc');if(!k.includes('ph')&&(P.systemic||['adj','met'].includes(onc(s).ind)))k.push('ph');
+  if(P.sabr||s.brain)k.push('rt');
+  if(/Nephrology/.test(R))k.push('neph');if(/Cardio/i.test(R))k.push('card');if(/genetic/i.test(R))k.push('gen');
+  if(/Palliative/i.test(R)||M1(s)||num(s.ecog)>=3)k.push('pal');
+ }
+ k.push('psy');
+ return `<h2>Care team</h2><div class="card"><table class="kt"><thead><tr><th>Who</th><th>Responsibility</th><th>Target time</th></tr></thead><tbody>${k.map(x=>`<tr><td><b>${esc(ROLES[x][0])}</b></td><td>${esc(ROLES[x][1])}</td><td>${esc(ROLES[x][2])}</td></tr>`).join('')}</tbody></table><p class="ev">Roles and responsibilities table, KAMC RCC guideline</p></div>`;
+}
+function onc(s){
+ let ind=s.sysi||'';
+ if(!ind&&s.proc&&s.proc!=='abl'&&s.phist&&!s.p_dec&&postPlan(s).rows.some(r=>/^Eligible for adjuvant/.test(r.h)))ind='adj';
+ if(!ind&&(s.t_sys||(hasImg(s)&&decide(s,prePlan(s)).systemic)))ind='met';
+ return {ind};
+}
+function oncBody(s){
+ const {ind}=onc(s);
+ if(!ind||ind==='none')return '<p class="empty">No systemic therapy indicated yet. This page fills in when the MDT ticks systemic therapy, the patient is metastatic, or final pathology meets the adjuvant pembrolizumab criteria (Table 2). You can also choose the indication on the left.</p>';
+ const C=[],sx=pd(s.sx),st0=pd(s.sysd),mdt=pd(s.mdtd),dtt=pd(s.dtt);
+ C.push({c:'mdt',h:'1. Confirm diagnosis and risk',p:ind==='adj'?'Restaging CT chest, abdomen and pelvis must show no disease before starting. Clear cell histology meeting Table 2 criteria.':`Biopsy (IR) if there is no histology. IMDC risk${s.brain?'':'; brain MRI'}. Regimen by IMDC risk and histology (Section 5).`,ev:'Figure 7'});
+ C.push({c:'sys',h:'2. Medical oncology clinic',p:`Regimen and consent; irAE alert card${ind==='met'?'; palliative care referral':''}.${ind==='adj'?' After the post-operative MDT confirms eligibility.':mdt?` <span class="due">by ${fd(addD(mdt,14))}</span>`:''}`,w:'Medical oncology',t:'≤ 14 days from MDT'});
+ C.push({c:'clinic',h:'3. Baseline tests (order set "ICI / TKI baseline")',p:'Tick each on the left: CBC, renal, LFT, glucose, TSH/T4, cortisol; hepatitis B/C, HIV, TB (IGRA); ECG, BP; urine protein (TKI).',w:'Medical oncology; pharmacy',t:'before cycle 1'});
+ if(ind==='adj'){
+  const q6=s.sysdose==='q6w',n=q6?9:17,step=q6?42:21;
+  let p=`Pembrolizumab ${q6?'400 mg every 6 weeks':'200 mg every 3 weeks'} for up to 1 year (${n} cycles).`;
+  if(sx)p+=` Start window: <span class="due">${fd(addD(sx,84))} – ${fd(addD(sx,112))}</span> (12–16 weeks after surgery).`;
+  if(st0){
+   if(sx){const w=Math.round((st0-sx)/864e5/7);if(w<12||w>16)p+=` <b>Started at week ${w}, outside the 12–16 week window.</b>`}
+   const cyc=Array.from({length:n},(_,i)=>fd(addD(st0,i*step)));
+   p+=`<br><b>Cycle dates:</b> ${cyc.map((d,i)=>`C${i+1} ${d}`).join(' · ')}<br><b>CT chest, abdomen, pelvis:</b> ${[1,2,3,4].map(i=>fd(addD(st0,i*84))).join(' · ')} (every 12 weeks).`;
+  }else p+=' Enter the start date to see every cycle date.';
+  p+=' Recurrence during or within 6 months of pembrolizumab: VEGFR-TKI, no ICI.';
+  C.push({c:'sys',h:'4. Adjuvant pembrolizumab',p,ev:'KEYNOTE-564; EAU: Strong; NCCN cat. 1'});
+ }else{
+  let p=`${esc(s.reg||'Regimen by IMDC risk and histology (MDT / oncology)')}. Response CT chest, abdomen and pelvis every 8–12 weeks${s.brain?'; brain MRI every 3–6 months':''}.`;
+  if(dtt)p+=` First treatment <span class="due">by ${fd(addD(dtt,31))}</span> (≤ 31 days from DTT).`;
+  if(st0){if(dtt){const d=Math.round((st0-dtt)/864e5);if(d>31)p+=` <b>Started ${d} days after DTT (target ≤ 31).</b>`}p+=`<br><b>Response CT due:</b> ${[1,2,3,4].map(i=>fd(addD(st0,i*70))).join(' · ')} (about every 10 weeks).`}
+  C.push({c:'sys',h:'4. First-line systemic therapy',p,w:'Medical oncology',t:'≤ 31 days from DTT'});
+ }
+ C.push({c:'clinic',h:'5. Every cycle',p:'Symptom / irAE checklist; labs within 72 h; TSH every 6 weeks on ICI; BP and urine protein on TKI; pharmacist check; oncology day unit.',w:'Medical oncology; pharmacy; nursing',t:'before each cycle'});
+ if(s.systox)C.push({c:'alert',h:'Toxicity grade ≥ 2: hold and treat',p:'Manage per the irAE policy (ASCO 2021). Grade 3–4: admit. No ICI re-challenge without MDT.',ev:'ASCO 2021'});
+ if(s.sysprog)C.push({c:'mdt',h:'Progression: back to MDT',p:`Later-line therapy (Section 5E): after ICI-based therapy cabozantinib or another VEGF-TKI; consider a clinical trial.${num(s.ecog)>=3||num(s.mecog)>=3?' ECOG ≥ 3: best supportive care.':''}`,ev:'EAU: Strong'});
+ else if(!s.systox)C.push({c:'fu',h:'No toxicity ≥ 2 and no progression',p:'Continue to the planned end of treatment.'});
+ return `<div class="stage"><b>${ind==='adj'?'Adjuvant therapy':'Metastatic / unresectable'}</b><span>Figure 7 · medical oncology</span></div>`+C.map(card).join('');
+}
+function oncTxt(s){const {ind}=onc(s);if(!ind||ind==='none')return[];const t=[`Systemic therapy: ${ind==='adj'?'adjuvant pembrolizumab':'metastatic'}${s.sysd?' started '+fd(pd(s.sysd)):''}${s.sysdose?' ('+s.sysdose+')':''}`];if(s.systox)t.push('Toxicity grade ≥ 2: hold and treat');if(s.sysprog)t.push('Progression: MDT for later-line therapy');return t}
+
+// ---------- KPIs (Performance indicators, Section 10) ----------
+let kper='all';
+const qKey=d=>`${d.getFullYear()} Q${Math.floor(d.getMonth()/3)+1}`;
+function inPer(d){if(!d)return false;if(kper==='all')return true;const n=new Date();
+ if(kper==='m')return d.getFullYear()===n.getFullYear()&&d.getMonth()===n.getMonth();
+ if(kper==='y')return d.getFullYear()===n.getFullYear();
+ if(kper==='q')return qKey(d)===qKey(n);
+ if(kper==='lq'){const x=new Date(n.getFullYear(),n.getMonth()-3,1);return qKey(d)===qKey(x)}
+ if(kper==='12')return d>=addD(n,-365)&&d<=n;return true}
+function kpiRows(list){
+ const K=[{id:1,t:'Decision to treat → surgery ≤ 31 days',ty:'Process',tg:'≥ 90%',ok:r=>r>=.9,bm:'NHS England 31-day cancer standard (96%)',hi:true,yes:'within 31 days',no:'over 31 days',N:[],D:[],miss:[]},
+  {id:2,t:'MDT discussion before definitive treatment',ty:'Process',tg:'≥ 95%',ok:r=>r>=.95,bm:'SOS/SUA 2017; EAU',hi:true,yes:'MDT first',no:'no MDT date before treatment',N:[],D:[],miss:[]},
+  {id:3,t:'Positive margin after partial nephrectomy',ty:'Outcome',tg:'≤ 10%',ok:r=>r<=.1,bm:'Contemporary PN series about 2–10%',hi:false,yes:'positive margin',no:'',N:[],D:[],miss:[]},
+  {id:4,t:'30-day mortality after elective PN / RN',ty:'Outcome',tg:'< 1%',ok:r=>r<.01,bm:'Registry series about 0.5–1%',hi:false,yes:'died within 30 days',no:'',N:[],D:[],miss:[],ex:{N:[],D:[]}}];
+ const today=new Date();
+ for(const p0 of list){const s=st(p0),sx=pd(s.sx),dtt=pd(s.dtt),mdt=pd(s.mdtd),sys=pd(s.sysd),dod=pd(s.dod);
+  // KPI 1
+  if((s.proc==='pn'||s.proc==='rn')&&sx&&inPer(sx)&&!s.pdelay&&!(sys&&sys<sx)){
+   if(!dtt)K[0].miss.push(p0);else{K[0].D.push(p0);if((sx-dtt)/864e5<=31)K[0].N.push(p0)}}
+  // KPI 2
+  const first=[s.proc?sx:null,sys].filter(Boolean).sort((a,b)=>a-b)[0];
+  if(first&&inPer(first)){K[1].D.push(p0);if(mdt&&mdt<=first)K[1].N.push(p0)}
+  // KPI 3
+  if(s.proc==='pn'&&sx&&inPer(sx)){if(!s.phist)K[2].miss.push(p0);else{K[2].D.push(p0);if(s.marg)K[2].N.push(p0)}}
+  // KPI 4
+  if(sx&&inPer(sx)&&['pn','rn','cn','thr'].includes(s.proc)){
+   const died=dod&&(dod-sx)/864e5<=30,done=died||(today-sx)/864e5>30;
+   const B=(s.proc==='pn'||s.proc==='rn')?K[3]:K[3].ex;
+   if(!done){if(B===K[3])K[3].miss.push(p0)}else{B.D.push(p0);if(died)B.N.push(p0)}}
+ }
+ return K;
+}
+const pc=(n,d)=>d?Math.round(n/d*1000)/10+'%':'—';
+function kpiPage(){
+ const K=kpiRows(db),nm=p=>esc(p.name||'Unnamed')+(p.mrn?' · '+esc(p.mrn):'');
+ const plist=(arr,lbl)=>arr.length?`<p class="hint" style="margin:8px 0 4px"><b>${esc(lbl)} (${arr.length}):</b></p><div class="bar">${arr.slice(0,30).map(p=>`<button type="button" data-open="${p.id}">${nm(p)}</button>`).join('')}</div>`:'';
+ const per=[['all','All time'],['12','Last 12 months'],['y','This year'],['q','This quarter'],['lq','Last quarter'],['m','This month']];
+ let h=topHead('KPIs','Calculated from the patients on this phone')+`<main><label class="fld" style="max-width:320px"><span>Period (by surgery / treatment date)</span><select id="kper">${per.map(([v,l])=>`<option value="${v}"${kper===v?' selected':''}>${l}</option>`).join('')}</select></label>`;
+ h+='<div class="kpis">'+K.map(k=>{const r=k.D.length?k.N.length/k.D.length:null,good=r==null?null:k.ok(r);
+  const fail=k.hi?k.D.filter(p=>!k.N.includes(p)):k.N;
+  return `<div class="card kpi ${good==null?'':good?'ok':'bad'}"><p class="ev">KPI ${k.id} · ${k.ty}</p><h3>${esc(k.t)}</h3><div class="big">${pc(k.N.length,k.D.length)}</div><p>${k.N.length} of ${k.D.length} patients · target ${esc(k.tg)}${good==null?'':good?' · <b>met</b>':' · <b>not met</b>'}</p><p class="ev">Benchmark: ${esc(k.bm)}</p>${plist(fail,k.hi?'Not meeting the standard':'Patients counted')}${plist(k.miss,k.id===4?'Still within 30 days (not counted yet)':'Missing data (not counted)')}${k.ex&&k.ex.D.length?`<p class="hint">Reported separately: cytoreductive nephrectomy / IVC thrombectomy ${pc(k.ex.N.length,k.ex.D.length)} (${k.ex.N.length} of ${k.ex.D.length}).</p>`:''}</div>`}).join('')+'</div>';
+ // quarterly trend
+ const save=kper;kper='all';const qs=[...new Set(db.flatMap(p=>[pd(p.sx),pd(p.sysd)].filter(Boolean).map(qKey)))].sort().reverse().slice(0,8);
+ const rows=qs.map(qk=>{const K2=kpiRows(db.filter(p=>{const s=st(p);const ds=[pd(s.sx),pd(s.sysd)].filter(Boolean);return ds.some(d=>qKey(d)===qk)}));return `<tr><td><b>${qk}</b></td>${K2.map(k=>`<td>${pc(k.N.length,k.D.length)} <small>(${k.N.length}/${k.D.length})</small></td>`).join('')}</tr>`}).join('');
+ kper=save;
+ h+=`<h2>By quarter</h2>${rows?`<div class="card"><table class="kt"><thead><tr><th>Quarter</th><th>KPI 1</th><th>KPI 2</th><th>KPI 3</th><th>KPI 4</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="empty">No treated patients yet. KPIs appear once surgery or treatment dates are entered.</p>'}`;
+ h+=`<div class="bar" style="margin-top:16px"><button type="button" class="pri" id="kexp">Export KPI report (CSV)</button></div>
+ <p class="hint">Data used: decision-to-treat and MDT dates (MDT step), surgery date and procedure, systemic therapy start (Oncology step), margin (final pathology), date of death (Follow-up). KPI 1 excludes patient-requested delay and surgery after systemic therapy. Targets are KAMC proposals [confirm locally]. The quality lead audits quarterly from TrakCare; this page is a running check for the team.</p></main>`;
+ return h;
+}
+function kpiCSV(){const K=kpiRows(db);const L=[['KPI','Type','Numerator','Denominator','Rate','Target','Benchmark']];K.forEach(k=>L.push([k.t,k.ty,k.N.length,k.D.length,pc(k.N.length,k.D.length),k.tg,k.bm]));
+ const per={all:'All time','12':'Last 12 months',y:'This year',q:'This quarter',lq:'Last quarter',m:'This month'}[kper];
+ return 'RCC pathway KPI report,'+per+','+new Date().toISOString().slice(0,10)+'\n'+L.map(r=>r.map(v=>/[",\n]/.test(v=String(v))?'"'+v.replace(/"/g,'""')+'"':v).join(',')).join('\n')}
+
+function tabBar(){const T=[['','pat','Patients'],['kpi','kpi','KPIs'],['io','io','Import'],['def','def','Defaults'],['set','set','Settings']];
  return `<nav class="tabbar" aria-label="Main">${T.map(([v,i,l])=>`<button type="button" data-view="${v}" class="${view===v?'on':''}" aria-current="${view===v?'page':'false'}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[i]}</svg><span>${l}</span></button>`).join('')}</nav>`}
 const topHead=(t,sub)=>`<header class="ph"><div class="in"><div class="top"><div class="ttl"><h1>${esc(t)}</h1><small>${esc(sub)}</small></div></div></div></header>`;
 function defPage(){
@@ -984,7 +1124,7 @@ function pimpHTML(){
 let summary='';
 function render(keepFocus){
  const app=$('app');const a=document.activeElement,aid=a&&a.id,ss=a&&a.selectionStart;
- if(!cur&&view){app.innerHTML=(view==='io'?ioPage():view==='def'?defPage():setPage())+tabBar();summary='';}
+ if(!cur&&view){app.innerHTML=(view==='io'?ioPage():view==='kpi'?kpiPage():view==='def'?defPage():setPage())+tabBar();summary='';}
  else if(!cur||!pat()){cur=null;view='';app.innerHTML=listPage()+tabBar();summary='';}
  else{
   const s=st(pat()),o=compute(s);summary=o.txt;
@@ -992,6 +1132,7 @@ function render(keepFocus){
   if(tab==='home')body=homeBody(s);
   else if(tab==='path')body=`<h2 style="margin-top:0">${esc(T.t)}</h2>`+pathBody(s,o)+navHTML();
   else if(tab==='eras')body=pimpHTML()+`<h2 style="margin-top:0">${esc(T.t)}</h2><form id="f" autocomplete="off">${formHTML('eras',s)}</form>`+erasHTML(s,o.P)+navHTML();
+  else if(tab==='onc')body=pimpHTML()+`<div class="cols"><form id="f" autocomplete="off"><h2 style="margin-top:0">${esc(T.t)}</h2>${formHTML('onc',s)}</form><div>${oncBody(s)}</div></div>`+navHTML();
   else if(tab==='fu')body=pimpHTML()+`<div class="cols"><div><h2 style="margin-top:0">${esc(T.t)}</h2>${formHTML('fu',s)||'<p class="hint">Schedule from the procedure date and final pathology.</p>'}</div><div>${fuBody(s,o)}</div></div>`+navHTML();
   else{
    const side=tab==='mdt'?(hasImg(s)?stageBox(s,o.P)+optionsHTML(s,o.P)+o.mdt:'<p class="empty">Enter the radiology findings first.</p>'):tab==='post'?postSide(s):sidePanel(s);
@@ -1028,6 +1169,7 @@ document.addEventListener('click',e=>{
  if(b.id==='exp_all'){download(`rcc-patients-${new Date().toISOString().slice(0,10)}.csv`,exportAll());return}
  if(b.id==='bak'){download(`rcc-pathway-${new Date().toISOString().slice(0,10)}.rccbak`,JSON.stringify({app:'RCC Pathway',version:1,saved:new Date().toISOString(),patients:db}),'application/json');return}
  if(b.id==='print'){printPatient();return}
+ if(b.id==='kexp'){download('rcc-kpi-report-'+new Date().toISOString().slice(0,10)+'.csv',kpiCSV(),'text/csv');return}
  if(b.id==='copy'){navigator.clipboard.writeText(summary).then(()=>toast('Summary copied'),()=>toast('Copy was blocked'));return}
 });
 const onField=e=>{
@@ -1037,6 +1179,7 @@ const onField=e=>{
  if(t.id&&t.id.startsWith('d_')){const d=getJ(DKEY);d[t.id.slice(2)]=t.type==='checkbox'?t.checked:t.value;putJ(DKEY,d);return}
  if(t.id==='s_clin'||t.id==='s_dept'){const d=getJ(SKEY);d[t.id.slice(2)]=t.value;putJ(SKEY,d);return}
  if(t.id==='q'){q=t.value;render(true);return}
+ if(t.id==='kper'){kper=t.value;render();return}
  const p=pat();if(!p)return;
  if(t.dataset.er!=null){p.eras={...(p.eras||{}),[t.dataset.er]:t.checked};p.upd=Date.now();save();summary=compute(st(p)).txt;const c=document.querySelector('.hint');return}
  if(t.dataset.ck!=null){p.ck={...(p.ck||{}),[t.dataset.ck]:t.checked};p.upd=Date.now();save();summary=compute(st(p)).txt;return}
