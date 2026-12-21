@@ -133,6 +133,7 @@ const TABS=[
  {k:'diag',t:'Diagnosis and stage',d:'Histology, clinical judgement, IMDC'},
  {k:'path',t:'Pathway',d:'Treatment by stage, steps, checklist'},
  {k:'mdt',t:'MDT tumour board',d:'Outcome and decision (optional)'},
+ {k:'eras',t:'ERAS orders',d:'Pre-, intra- and post-op orders, DVT timing'},
  {k:'post',t:'Surgery and pathology',d:'Procedure date and final pathology'},
  {k:'fu',t:'Follow-up',d:'Risk group and dated schedule'}];
 const F=[
@@ -201,6 +202,9 @@ const F=[
   {id:'reg',l:'Systemic regimen',t:'sel',w:1,sh:s=>s.t_sys,o:[['','Not decided'],...REGS.map(r=>[r,r])]},
   {id:'hd2',l:'Further actions',t:'hd'},
   ...Object.entries(ACT).map(([id,l])=>({id,l,t:'chk'}))]},
+ {tab:'eras',s:'Surgery plan',f:[
+  {id:'opd',l:'Planned surgery date',t:'date'},
+  {id:'eproc',l:'Planned procedure',t:'sel',w:1,o:[['','From MDT decision'],['pn','Partial nephrectomy'],['rn','Radical nephrectomy'],['thr','RN with IVC / atrial thrombectomy'],['cn','Cytoreductive nephrectomy']]}]},
  {tab:'post',s:'Procedure',f:[
   {id:'sx',l:'Surgery / ablation date',t:'date'},
   {id:'proc',l:'Procedure done',t:'sel',w:1,o:[['','Not yet'],['pn','Partial nephrectomy'],['rn','Radical nephrectomy'],['thr','RN with thrombectomy'],['cn','Cytoreductive nephrectomy'],['abl','Thermal ablation']]}]},
@@ -490,6 +494,90 @@ function optionsHTML(s,P){
 const mdtItems=(s,P)=>P.ticked.map(k=>TL[k]).concat(s.reg&&P.ticked.includes('sys')?['Regimen: '+s.reg]:[],s.appr&&P.surgical?['Approach: '+({rob:'robotic',lap:'laparoscopic',open:'open'})[s.appr]]:[],Object.keys(ACT).filter(k=>s[k]).map(k=>ACT[k]));
 const biopsyCard=(s,P)=>{const B=biopsy(s,P);return card({c:B.y?'clinic':'grey',h:B.y?'Biopsy indicated':'Biopsy not indicated',p:esc(B.why)+(B.y?' IR coaxial core biopsy (≥ 2 cores, 18G). Platelets ≥ 50, INR ≤ 1.5, CBC/coag within 7 days; antithrombotics held per IR; observe 2–4 h. Pathology within 5 working days.':''),w:B.y?'Requested by urology consultant or oncologist; performed by IR':'',t:'≤ 14 days from request',ev:'EAU: Strong; AUA 2021; SIR 2019'})};
 
+// ---------- ERAS orders (Table 3, Figures 5 and 6) ----------
+const EPROC={pn:'Partial nephrectomy',rn:'Radical nephrectomy',thr:'Radical nephrectomy with IVC / atrial thrombectomy',cn:'Cytoreductive nephrectomy'};
+function erasProc(s,P){
+ if(s.eproc)return s.eproc;
+ const A=k=>P.active.includes(k);
+ return A('pn')?'pn':A('rnt')?(P.ivc?'thr':'rn'):A('cn')?'cn':(A('rn')||A('meta'))?'rn':'';
+}
+function erasOrders(s,P){
+ const proc=erasProc(s,P);if(!proc)return null;
+ const op=pd(s.opd)||pd(s.sx),dd=n=>op?fd(addD(op,n)):'';
+ const pn=proc==='pn',thr=proc==='thr',open=s.appr==='open'||thr||(proc==='cn'&&s.appr!=='rob'&&s.appr!=='lap');
+ const eg=num(s.egfr),crcl=num(s.crcl),wt=num(s.wt),age=num(s.age),bmi=num(s.bmi);
+ const ext=[];if(s.prevvte)ext.push('previous VTE');if(bmi!=null&&bmi>=35)ext.push('BMI ≥ 35');if(age!=null&&age>=75)ext.push('age ≥ 75');if(open)ext.push('open surgery');if(thr)ext.push('thrombectomy');
+ const stop=n=>op?` (last dose by ${dd(-n-1)}, i.e. stop ${n} days before)`:` (stop ${n} days before)`;
+ const at={warf:`Warfarin: stop 5 days before${stop(5)}; INR on ${op?dd(-1):'the day before surgery'}.`,xa:`Apixaban / rivaroxaban / edoxaban: stop 2 days before${stop(2)}.`,dabi:crcl!=null&&crcl<50?`Dabigatran (CrCl < 50): stop 4 days before${stop(4)}.`:`Dabigatran: stop 2 days before${stop(2)}; 4 days if CrCl < 50.`,clop:`Clopidogrel / ticagrelor: stop 5 days before${stop(5)}.`,pras:`Prasugrel: stop 7 days before${stop(7)}.`,asp:'Aspirin with coronary stent: continue or stop only as agreed with cardiology.',aspl:'Aspirin without stent: plan per anaesthesia.'}[s.at];
+ const nsaid=pn||s.solk||(eg!=null&&eg<60);
+ const enox=crcl!=null&&crcl<30?'30':'40';
+ const S=[];
+ S.push({h:'At decision to treat (clinic)',w:'Urology consultant; nurse navigator',when:pd(s.dtt)?fd(pd(s.dtt)):'DTT date',i:[
+  'Refer to pre-anaesthesia clinic the same day (seen ≤ 14 days, outcome ≤ 21 days from DTT)',
+  'Written consent: alternatives (PN, RN, surveillance, ablation) and risks (bleeding, transfusion, urine leak, conversion to RN or open, loss of kidney function)',
+  'ERAS education with written leaflet: fasting, carbohydrate drink, early eating and mobilising, expected stay',
+  'Smoking cessation advice; check Hb and ferritin, IV iron if iron deficient',
+  'Staging imaging no older than 3 months on the day of surgery (repeat if older)',
+  ...((eg!=null&&eg<45)||s.solk||s.bilat||s.prot?['Nephrology review (seen ≤ 14 days; ≤ 7 days if eGFR < 30)']:[])]});
+ S.push({h:'Pre-operative orders ("Nephrectomy pre-op" order set)',w:'Urology team; anaesthesia; pharmacy',when:op?`${dd(-30)} to ${dd(-1)}`:'within 30 days before surgery',i:[
+  'CBC, renal profile, coagulation within 30 days of surgery',
+  `Group and screen within 72 hours${op?' (from '+dd(-3)+')':''}; crossmatch ${thr?'4 units and book cell salvage':'2 units'}`,
+  ...(at?[at,'Bridging anticoagulation only for high thrombotic risk (anaesthesia / haematology decision)']:['No antithrombotic to stop']),
+  ...(s.sglt?[`SGLT2 inhibitor: stop ${s.sglt==='e'?4:3} days before${stop(s.sglt==='e'?4:3)}`]:[]),
+  ...(s.dm?['Metformin: omit on the morning of surgery; insulin plan from anaesthesia']:[]),
+  ...(thr?['ICU bed booked; cardiac / vascular / hepatic surgery and cardiac anaesthesia confirmed; MRI for thrombus level within the last few weeks']:[])]});
+ S.push({h:'Night before and morning of surgery',w:'Ward nursing; anaesthesia',when:op?`${dd(-1)} – ${dd(0)}`:'',i:[
+  'Fasting: no solids for 6 hours, clear fluids allowed until 2 hours before anaesthesia',
+  s.dm?'Diabetic: no carbohydrate drink; glucose check on arrival':'Carbohydrate drink 2–3 hours before anaesthesia',
+  'Side and site marked; imaging available for theatre',
+  'Pre-op readiness checklist complete: MDT form, consent, valid anaesthesia clearance, labs, group and screen, drugs stopped as planned']});
+ S.push({h:'Intra-operative',w:'Surgeon; anaesthetist; theatre nursing',when:op?dd(0):'day of surgery',i:[
+  'WHO Surgical Safety Checklist',
+  s.blal?'Antibiotic (beta-lactam allergy): clindamycin 900 mg IV or vancomycin 15 mg/kg IV, started within 120 minutes before incision':`Antibiotic: cefazolin ${wt!=null&&wt>=120?'3 g':'2 g'} IV within 60 minutes before incision; repeat after 4 hours or if blood loss > 1,500 mL`,
+  'DVT prophylaxis: intermittent pneumatic compression (IPC) from induction',
+  'Active warming; urinary catheter; glucose < 10 mmol/L (180 mg/dL); goal-directed fluids; PONV prophylaxis',
+  'Regional / wound analgesia per anaesthesia plan (epidural, TAP block or wound catheter)',
+  ...(pn?['Record warm or cold ischaemia time (aim warm ≤ 25 minutes) and collecting-system repair']:[]),
+  ...(thr?['Arterial and central lines, cell salvage, vascular / cardiac surgery present, ICU bed confirmed']:[]),
+  'Specimen in formalin with side, procedure and clinical stage on the request',
+  'Operative note template: approach, procedure, ischaemia time, blood loss, transfusion, complications, any conversion and the reason']});
+ S.push({h:'Day 0 – post-operative orders ("Nephrectomy post-op ERAS")',w:'Urology team; ward nursing',when:op?dd(0):'',i:[
+  'Oral fluids on the day of surgery; stop IV fluids once drinking',
+  'Mobilise on the evening of surgery (or day 1)',
+  'Analgesia: regular paracetamol; '+(nsaid?'NO NSAIDs ('+[pn&&'partial nephrectomy',s.solk&&'solitary kidney',eg!=null&&eg<60&&'eGFR < 60'].filter(Boolean).join(', ')+')':'NSAIDs only if renal function allows')+'; opioids for breakthrough pain only',
+  'Continue IPC until fully mobile',
+  `Enoxaparin ${enox} mg SC once daily, first dose 12–24 hours after surgery${op?' ('+dd(0)+' evening – '+dd(1)+')':''} once haemostasis is secure`,
+  'Antibiotics: stop within 24 hours; none beyond unless documented infection']});
+ S.push({h:'Day 1',w:'Urology team; ward nursing',when:op?dd(1):'',i:[
+  'Normal diet',
+  `Remove urinary catheter${pn?' (later if the collecting system was repaired, per surgeon)':''}`,
+  `Hb and creatinine${pn?' (repeat on day 2)':''}`,
+  'Drain out when output < 50 mL in 24 hours and drain creatinine not raised',
+  'Mobilise at least 3 times']});
+ S.push({h:'Day 2 onwards',w:'Urology team; pharmacy',when:op?dd(2):'',i:[
+  ...(pn?['Hb and creatinine on day 2']:[]),
+  ...(s.at&&s.at!=='aspl'&&s.at!==''?[`Restart ${['clop','pras','asp'].includes(s.at)?'antiplatelet usually after 24 hours':'therapeutic anticoagulation 48–72 hours after surgery'+(op?' ('+dd(2)+' – '+dd(3)+')':'')} once the surgeon confirms haemostasis`]:[]),
+  `Watch for bleeding${pn?' (delayed bleeding from pseudoaneurysm after PN: CT angiography and IR embolisation)':''}, urine leak, ileus and acute kidney injury`]});
+ S.push({h:'Discharge',w:'Urology team; nursing',when:op?`expected ${open?dd(4)+' – '+dd(5)+' (open)':dd(2)+' – '+dd(3)+' (minimally invasive)'}`:`expected day ${open?'4–5 (open)':'2–3 (minimally invasive)'}`,i:[
+  'Criteria: eating and drinking, pain controlled on oral analgesia, mobilising independently, passing urine, wound satisfactory, stable Hb and creatinine',
+  ext.length?`Extended enoxaparin for 28 days${op?' (until '+dd(28)+')':''} – ${ext.join(', ')}; teach self-injection`:'Enoxaparin until discharge / fully mobile (no extended-risk factors)',
+  'Teach signs of delayed bleeding (return to ED)',
+  `Staple removal day 10–14${op?' ('+dd(10)+' – '+dd(14)+')':''}; port-site sutures day 7–10`,
+  `Post-operative clinic at 3–4 weeks${op?' ('+dd(21)+' – '+dd(28)+')':''} with final pathology, eGFR and Hb`,
+  'Discharge summary with pathology plan and follow-up']});
+ return{proc,open,S};
+}
+function erasHTML(s,P){
+ const E=erasOrders(s,P);
+ if(!E)return'<p class="empty">No surgery is planned for this patient. ERAS orders appear when the MDT decision (or the recommended option) is surgery, or when you choose a planned procedure above.</p>';
+ const tk=s.eras||{};const op=pd(s.opd)||pd(s.sx);
+ let h=`<div class="stage"><b>${esc(EPROC[E.proc])}</b><span>${E.open?'Open':'Minimally invasive'} · ${op?'surgery '+esc(fd(op)):'enter the planned surgery date for exact dates'}</span></div>`;
+ const n=E.S.reduce((a,x,i)=>a+x.i.filter((_,j)=>tk[i+'-'+j]).length,0),N=E.S.reduce((a,x)=>a+x.i.length,0);
+ h+=`<p class="hint">${n} of ${N} orders ticked. Tick each order when it is placed or done. Times follow the KAMC guideline (Table 3, Figures 5–6); items marked [confirm locally] there are proposed defaults.</p>`;
+ E.S.forEach((x,i)=>{h+=`<h2>${esc(x.h)}</h2><p class="who"><b>When:</b> ${esc(x.when||'—')} · <b>Who:</b> ${esc(x.w)}</p><ul class="ck">${x.i.map((t,j)=>`<li><label><input type="checkbox" data-er="${i}-${j}"${tk[i+'-'+j]?' checked':''}> <span>${esc(t)}</span></label></li>`).join('')}</ul>`});
+ return h;
+}
+
 function postFU(s,txt){
  let h='';const sx=pd(s.sx);
  if(s.proc==='abl'){h+=card({c:'fu',h:'Follow-up after thermal ablation',p:'Imaging at 1–3, 6 and 12 months, then yearly. Renal function at every visit; nephrology if eGFR < 45. Recurrence: back to MDT.',ev:'NCCN'})+tbl(sched(sx,[3,6,12,24,36,48,60]),['Time after ablation','Imaging due']);txt.push('Follow-up after ablation: imaging at 3, 6, 12 months then yearly');return h}
@@ -518,7 +606,7 @@ function compute(s){
  const B=biopsy(s,P);txt.push(`Biopsy: ${B.y?'indicated':'not indicated'} — ${B.why}`);
  o.R=referrals(s,P);o.R.forEach(r=>txt.push(`Referral: ${r.h} — ${r.p}`));
  o.S=P.active.length?preSteps(s,P):[];
- o.C=periop(s,P);o.C.forEach(([a,b],i)=>txt.push(`[${(s.ck||{})[i]?'x':' '}] ${a}: ${b}`));
+ o.C=[];const E=erasOrders(s,P);if(E){txt.push('ERAS orders — '+EPROC[E.proc]);E.S.forEach((x,i)=>{txt.push(x.h+(x.when?' ('+x.when+')':'')+':');x.i.forEach((t,j)=>txt.push(`  [${(s.eras||{})[i+'-'+j]?'x':' '}] ${t}`))})}
  o.post='';if(s.proc&&!M1(s)){const t2=[];o.post=postFU(s,t2);txt.push(...t2)}
  o.txt=txt.join('\n');return o;
 }
@@ -534,6 +622,7 @@ const toast=m=>{const t=$('toast');t.textContent=m;t.classList.add('on');clearTi
 const st=p=>({...DEF,...p});
 function tabDone(k,s){
  const ids=F.filter(g=>g.tab===k).flatMap(g=>g.f).filter(x=>x.t!=='hd').map(x=>x.id);
+ if(k==='eras')return Object.values(s.eras||{}).some(Boolean);
  if(k==='path')return Object.keys(TL).some(t=>s['t_'+t]);
  if(k==='fu')return!!(s.proc||s.mdate);
  return ids.some(i=>s[i]!==DEF[i]&&s[i]!==''&&s[i]!==false&&i!=='fit'&&i!=='imgm');
@@ -604,7 +693,7 @@ function pathBody(s,o){
  h+=optionsHTML(s,P)+o.mdt+biopsyCard(s,P);
  h+='<h2>Referrals</h2>'+o.R.map(r=>card({...r,p:esc(r.p),due:r.days?by(pd(s.dtt),r.days):''})).join('');
  if(o.S.length)h+='<h2>Steps, owners and target dates</h2>'+o.S.map(x=>card({...x,p:esc(x.p)})).join('');
- if(o.C.length)h+='<h2>Peri-operative checklist (Table 3)</h2><ul class="ck">'+o.C.map(([a,b],i)=>`<li><label><input type="checkbox" data-ck="${i}"${(s.ck||{})[i]?' checked':''}> <span><b>${a}:</b> ${esc(b)}</span></label></li>`).join('')+'</ul>';
+ if(P.surgical)h+=`<div class="card surg opt"><div><h3>ERAS orders</h3><p>Pre-, intra- and post-operative orders, DVT prophylaxis and anticoagulant timing for this operation.</p></div><button type="button" class="pick" data-tab="eras">Open ERAS orders ›</button></div>`;
  if(P.as){const d=pd(s.dtt)||pd(s.ref);h+='<h2>Active surveillance imaging</h2>'+card({c:'fu',h:'Imaging within 6 months, then at least yearly',p:'Treat if growth > 5 mm/year, diameter reaches 4 cm, symptoms, or patient request.',ev:'NCCN; AUA 2021'})+tbl(sched(d,[6,12,24,36,48,60]),['From start','Due'])}
  return h;
 }
@@ -635,6 +724,7 @@ function render(keepFocus){
   let body='';const T=TABS.find(t=>t.k===tab);
   if(tab==='home')body=homeBody(s);
   else if(tab==='path')body=`<h2 style="margin-top:0">${esc(T.t)}</h2>`+pathBody(s,o)+navHTML();
+  else if(tab==='eras')body=`<h2 style="margin-top:0">${esc(T.t)}</h2><form id="f" autocomplete="off">${formHTML('eras',s)}</form>`+erasHTML(s,o.P)+navHTML();
   else if(tab==='fu')body=`<div class="cols"><div><h2 style="margin-top:0">${esc(T.t)}</h2>${formHTML('fu',s)||'<p class="hint">Schedule from the procedure date and final pathology.</p>'}</div><div>${fuBody(s,o)}</div></div>`+navHTML();
   else{
    const side=tab==='mdt'?(hasImg(s)?stageBox(s,o.P)+optionsHTML(s,o.P)+o.mdt:'<p class="empty">Enter the radiology findings first.</p>'):tab==='post'?postSide(s):sidePanel(s);
@@ -664,6 +754,7 @@ const onField=e=>{
  const t=e.target;
  if(t.id==='q'){q=t.value;render(true);return}
  const p=pat();if(!p)return;
+ if(t.dataset.er!=null){p.eras={...(p.eras||{}),[t.dataset.er]:t.checked};p.upd=Date.now();save();summary=compute(st(p)).txt;const c=document.querySelector('.hint');return}
  if(t.dataset.ck!=null){p.ck={...(p.ck||{}),[t.dataset.ck]:t.checked};p.upd=Date.now();save();summary=compute(st(p)).txt;return}
  const x=ALL.find(f=>f.id===t.id);if(!x)return;
  p[x.id]=x.t==='chk'?t.checked:t.value;
