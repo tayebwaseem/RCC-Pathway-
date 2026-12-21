@@ -192,7 +192,8 @@ const F=[
  {tab:'diag',s:'Biopsy and histology',f:[
   {id:'hist',l:'Histology (biopsy)',t:'sel',w:1,o:[['','Not known / no biopsy'],['cc','Clear cell'],['pap','Papillary'],['chr','Chromophobe'],['ncc','Other non-clear cell'],['cdm','Collecting duct / medullary']]},
   {id:'sarc',l:'Sarcomatoid features on biopsy',t:'chk'},
-  {id:'susp',l:'Lymphoma, metastasis from another primary, abscess or inflammation suspected',t:'chk'}]},
+  {id:'susp',l:'Lymphoma, metastasis from another primary, abscess or inflammation suspected',t:'chk'},
+  {id:'bxrep',l:'Biopsy report (free text)',t:'area',w:1}]},
  {tab:'diag',s:'Clinical judgement',f:[
   {id:'pnf',l:'Partial nephrectomy technically feasible?',t:'sel',w:1,o:[['y','Yes / probably'],['n','No']]},
   {id:'ltd',l:'Elderly / comorbid / limited life expectancy, no indication for immediate treatment',t:'chk'},
@@ -221,7 +222,8 @@ const F=[
   {id:'eproc',l:'Planned procedure',t:'sel',w:1,o:[['','From MDT decision'],['pn','Partial nephrectomy'],['rn','Radical nephrectomy'],['thr','RN with IVC / atrial thrombectomy'],['cn','Cytoreductive nephrectomy']]}]},
  {tab:'post',s:'Procedure',f:[
   {id:'sx',l:'Surgery / ablation date',t:'date'},
-  {id:'proc',l:'Procedure done',t:'sel',w:1,o:[['','Not yet'],['pn','Partial nephrectomy'],['rn','Radical nephrectomy'],['thr','RN with thrombectomy'],['cn','Cytoreductive nephrectomy'],['abl','Thermal ablation']]}]},
+  {id:'proc',l:'Procedure done',t:'sel',w:1,o:[['','Not yet'],['pn','Partial nephrectomy'],['rn','Radical nephrectomy'],['thr','RN with thrombectomy'],['cn','Cytoreductive nephrectomy'],['abl','Thermal ablation']]},
+  {id:'pathrep',l:'Operative / pathology report (free text)',t:'area',w:1}]},
  {tab:'post',s:'Final pathology',sh:s=>s.proc&&s.proc!=='abl',f:[
   {id:'phist',l:'Histology',t:'sel',o:[['cc','Clear cell'],['pap','Papillary'],['chr','Chromophobe'],['ncc','Other non-clear cell']]},
   {id:'pt',l:'pT',t:'sel',o:[['1a','pT1a'],['1b','pT1b'],['2a','pT2a'],['2b','pT2b'],['3a','pT3a'],['3b','pT3b'],['3c','pT3c'],['4','pT4']]},
@@ -861,7 +863,8 @@ async function fileText(f,prog){
  return await f.text();
 }
 const NEG=/\b(no|not|without|negative for|denies|denied|free of|absent)\b[^.;\n]{0,25}$/i;
-function grab(t,re,fn){const m=re.exec(t);if(!m)return null;if(NEG.test(t.slice(Math.max(0,m.index-40),m.index)))return null;return fn?fn(m):m[1]}
+const NEGA=/^\s*(?:features|component|differentiation)?\s*[:\-]?\s*(?:not (?:identified|seen|present)|absent|negative|none|nil|no)\b/i;
+function grab(t,re,fn){const m=re.exec(t);if(!m)return null;if(NEG.test(t.slice(Math.max(0,m.index-40),m.index)))return null;if(fn&&NEGA.test(t.slice(m.index+m[0].length,m.index+m[0].length+40)))return null;return fn?fn(m):m[1]}
 const has=(t,re)=>grab(t,new RegExp(re.source,re.flags.replace('g','')),()=>true)===true;
 const ROMAN={i:'1',ii:'2',iii:'3',iv:'4',v:'5'};
 function extract(text){
@@ -919,6 +922,35 @@ function extract(text){
  for(const k of Object.keys(o))if(o[k]==null||o[k]==='')delete o[k];
  return o;
 }
+
+// page-specific reading: pathology on the Surgery page, decisions on the MDT page
+function tabExtract(text,o){
+ const t=text.replace(/\r/g,'').replace(/[ \t]+/g,' ');
+ const D=re=>{const m=re.exec(t);return m?normDate(m[m.length-1]):''};
+ if(tab==='post'){
+  if(o.hist){o.phist=o.hist==='cdm'?'ncc':o.hist}delete o.hist;if(o.sarc)o.psarc=true;delete o.sarc;
+  const ps=/(?:tumou?r|greatest dimension|size)[^.\n]{0,40}?(\d+(?:\.\d+)?)\s*(cm|mm)/i.exec(t);if(ps){let v=+ps[1];if(/mm/i.test(ps[2]))v/=10;o.psize=String(+v.toFixed(1))}delete o.size;
+  const pT=/\b(?:y?p)T\s?(1a|1b|2a|2b|3a|3b|3c|4)\b/i.exec(t);if(pT)o.pt=pT[1].toLowerCase();
+  const pN=/\bp?N\s?([01x])\b/i.exec(t.slice(pT?pT.index:0));if(pN)o.pn=pN[1]==='1'?'1':'0';
+  const g=/(?:ISUP|WHO\/ISUP|nuclear|Fuhrman)\s*(?:grade)?\s*[:\-]?\s*([1-4]|I{1,3}|IV)\b/i.exec(t);if(g)o.grade=ROMAN[g[1].toLowerCase()]||g[1];
+  if(has(t,/necrosis\s*[:\-]?\s*(present|identified|seen|yes)|tumou?r necrosis(?! *[:\-]? *(absent|not))|\d+\s*%\s*necrosis/i))o.necr=true;
+  if(has(t,/margins?\s*(?:status)?\s*[:\-]?\s*(positive|involved)|positive (surgical )?margin|tumou?r (at|involves) the (inked )?margin/i))o.marg=true;
+  if(has(t,/partial nephrectomy|nephron[- ]sparing/i))o.proc='pn';else if(has(t,/cytoreductive/i))o.proc='cn';else if(has(t,/thrombectomy/i))o.proc='thr';else if(has(t,/radical nephrectomy|nephrectomy specimen/i))o.proc='rn';else if(has(t,/cryoablation|radiofrequency ablation|microwave ablation/i))o.proc='abl';
+  const sx=D(/(?:date of (?:surgery|operation|procedure)|operation date|surgery date|procedure date|date of collection)\s*[:\-]?\s*(\d{1,4}[\/.-]\d{1,2}[\/.-]\d{1,4})/i);if(sx)o.sx=sx;
+  ['cn','cm','ext','lesion','renal','pres'].forEach(k=>delete o[k]);
+ }
+ if(tab==='diag'){['size','renal','pres'].forEach(k=>delete o[k])}
+ if(tab==='mdt'){
+  const T={pn:/partial nephrectomy|nephron[- ]sparing/i,rn:/radical nephrectomy/i,rnt:/thrombectomy/i,abl:/ablation|cryoablation|\bRFA\b/i,as:/active surveillance/i,ww:/watchful waiting/i,sabr:/\bSABR\b|\bSBRT\b|stereotactic/i,sys:/systemic therapy|immunotherapy|\bTKI\b|pembrolizumab|nivolumab|ipilimumab|axitinib|cabozantinib|lenvatinib|sunitinib|pazopanib/i,cn:/cytoreductive/i,meta:/metastasectomy/i,emb:/emboli[sz]ation|palliative radiotherapy/i,bsc:/best supportive care/i};
+  for(const[k,re]of Object.entries(T))if(has(t,re))o['t_'+k]=true;
+  if(o.t_rnt)delete o.t_rn;
+  if(has(t,/robotic/i))o.appr='rob';else if(has(t,/laparoscopic/i))o.appr='lap';else if(has(t,/\bopen\b (partial|radical|nephrectomy|approach|surgery)/i))o.appr='open';
+  const rg=REGS.find(r=>r.split(' (')[0].split(' + ').every(w=>new RegExp(w,'i').test(t)));if(rg)o.reg=rg;
+  if(has(t,/biopsy/i)&&has(t,/(for|plan|request|arrange)\w*[^.\n]{0,20}biopsy/i))o.a_bx=true;
+  if(has(t,/clinical trial/i))o.a_trial=true;
+  const md=D(/(?:MDT|tumou?r board|discussed)[^\n]{0,30}?(\d{1,4}[\/.-]\d{1,2}[\/.-]\d{1,4})/i);if(md)o.mdtd=md;
+ }
+}
 const showVal=(id,v)=>{const x=ALL.find(f=>f.id===id);if(!x)return String(v);if(x.t==='chk')return v?'Yes':'No';if(x.t==='sel'){const op=x.o.find(o=>o[0]===v);return op?op[1]:String(v)}return String(v)};
 async function runPatientImport(f){
  pimp={status:'Reading '+f.name+'…',items:[]};render();
@@ -927,13 +959,14 @@ async function runPatientImport(f){
   const r=await fileText(f,prog);let o={};
   if(r&&r.rows){const R=r.rows;if(R.length<2)throw new Error('The file has no data rows.');const head=R[0].map(norm);const row=R.slice(1).find(x=>x.some(v=>String(v).trim()))||[];
    head.forEach((h,i)=>{let k=null;for(const[kk,arr]of Object.entries(SYN))if(arr.includes(h))k=kk;if(!k){const fx=ALL.find(x=>norm(x.id)===h||norm(x.l)===h);k=fx&&fx.id}if(!k)return;let v=row[i];if(k==='sex'){const n=norm(v);v=/^(m|male)$/.test(n)?'m':/^(f|female)$/.test(n)?'f':''}else if(k==='eproc')v=PROCSYN[norm(v)]||'';else{const x=ALL.find(z=>z.id===k);v=x?coerce(x,v):v}if(v!==undefined&&v!=='')o[k]=v})}
-  else{o=extract(r);pimp.text=r}
+  else{o=extract(r);pimp.text=r;tabExtract(r,o)}
   if(o.wt&&o.ht&&!o.bmi){const w=+o.wt,h=+o.ht;if(w>0&&h>0)o.bmi=(w/((h/100)**2)).toFixed(1)}
   const p=pat();
   pimp.items=Object.entries(o).filter(([k])=>ALL.some(x=>x.id===k)||k==='bmi').map(([id,value])=>{const x=ALL.find(f=>f.id===id);const cur=p[id];return{id,label:x?x.l:id,value,cur,on:cur==null||cur===''||cur===false||cur===DEF[id]}});
-  if(pimp.text){const field=/impression|findings|ct |mri |ultrasound|radiolog/i.test(pimp.text)?'radrep':'hx';pimp.items.push({id:field,label:(field==='radrep'?'Radiology report':'History')+' (full imported text)',value:pimp.text.trim().slice(0,4000),cur:p[field],on:!p[field]})}
+  const TF={demo:'hx',home:'hx',clin:'hx',rad:'radrep',diag:'bxrep',mdt:'mdto',post:'pathrep'}[tab];
+  if(pimp.text&&TF){const x=ALL.find(f=>f.id===TF);pimp.items.push({id:TF,label:x.l.replace(/ \(.*\)$/,'')+' (full imported text)',value:pimp.text.trim().slice(0,4000),cur:p[TF],on:true})}
   // fill straight in; keep the old values so it can be undone
-  const prev={};pimp.items.forEach(it=>{prev[it.id]=p[it.id];p[it.id]=(it.id==='hx'||it.id==='radrep')&&p[it.id]?p[it.id]+'\n\n'+it.value:it.value});
+  const prev={};pimp.items.forEach(it=>{prev[it.id]=p[it.id];p[it.id]=['hx','radrep','bxrep','mdto','pathrep'].includes(it.id)&&p[it.id]?p[it.id]+'\n\n'+it.value:it.value});
   if(p.wt&&p.ht){const w=+p.wt,h=+p.ht;if(w>0&&h>0){prev.bmi=prev.bmi??p.bmi;p.bmi=(w/((h/100)**2)).toFixed(1)}}
   if(pimp.items.length){p.upd=Date.now();save()}
   pimp.prev=pimp.items.length?prev:null;
@@ -942,7 +975,7 @@ async function runPatientImport(f){
  render();
 }
 function pimpHTML(){
- const box=`<div class="card clinic"><h3>Import from photo or file</h3><p>Take a photo of a clinic note, referral, radiology or pathology report, or choose a PDF, text, Excel or CSV file. The app reads it <b>on this phone</b> and fills in the fields straight away. Nothing is uploaded.</p><div class="bar"><label class="btn pri">📷 Photo or file<input type="file" id="f_pat" accept="image/*,.pdf,.txt,.csv,.xlsx,.xls,text/plain" hidden></label></div>`;
+ const box=`<div class="card clinic"><h3>Import from photo or file</h3><p>Take a photo of the document for this page (clinic note, radiology, biopsy, MDT outcome, operative or pathology report), or choose a PDF, text, Excel or CSV file. The app reads it <b>on this phone</b> and fills in the fields straight away. Nothing is uploaded.</p><div class="bar"><label class="btn pri">📷 Photo or file<input type="file" id="f_pat" accept="image/*,.pdf,.txt,.csv,.xlsx,.xls,text/plain" hidden></label></div>`;
  if(!pimp)return box+'</div>';
  let h=box+`<p id="pimpst" class="hint" style="font-weight:600">${esc(pimp.status)}</p>`;
  if(pimp.prev)h+=`<p class="hint">${esc(pimp.items.map(it=>it.label.replace(/ \(.*\)$/,'')).join(', '))}</p><div class="bar"><button type="button" id="pimpundo">Undo import</button><button type="button" id="pimpx">Done</button></div><p class="hint">Always check imported values against the source document.</p>`;
@@ -958,11 +991,11 @@ function render(keepFocus){
   let body='';const T=TABS.find(t=>t.k===tab);
   if(tab==='home')body=homeBody(s);
   else if(tab==='path')body=`<h2 style="margin-top:0">${esc(T.t)}</h2>`+pathBody(s,o)+navHTML();
-  else if(tab==='eras')body=`<h2 style="margin-top:0">${esc(T.t)}</h2><form id="f" autocomplete="off">${formHTML('eras',s)}</form>`+erasHTML(s,o.P)+navHTML();
-  else if(tab==='fu')body=`<div class="cols"><div><h2 style="margin-top:0">${esc(T.t)}</h2>${formHTML('fu',s)||'<p class="hint">Schedule from the procedure date and final pathology.</p>'}</div><div>${fuBody(s,o)}</div></div>`+navHTML();
+  else if(tab==='eras')body=pimpHTML()+`<h2 style="margin-top:0">${esc(T.t)}</h2><form id="f" autocomplete="off">${formHTML('eras',s)}</form>`+erasHTML(s,o.P)+navHTML();
+  else if(tab==='fu')body=pimpHTML()+`<div class="cols"><div><h2 style="margin-top:0">${esc(T.t)}</h2>${formHTML('fu',s)||'<p class="hint">Schedule from the procedure date and final pathology.</p>'}</div><div>${fuBody(s,o)}</div></div>`+navHTML();
   else{
    const side=tab==='mdt'?(hasImg(s)?stageBox(s,o.P)+optionsHTML(s,o.P)+o.mdt:'<p class="empty">Enter the radiology findings first.</p>'):tab==='post'?postSide(s):sidePanel(s);
-   body=(tab==='demo'?pimpHTML():'')+`<div class="cols"><form id="f" autocomplete="off"><h2 style="margin-top:0">${esc(T.t)}</h2>${formHTML(tab,s)}</form><div>${side}</div></div>`+navHTML();
+   body=pimpHTML()+`<div class="cols"><form id="f" autocomplete="off"><h2 style="margin-top:0">${esc(T.t)}</h2>${formHTML(tab,s)}</form><div>${side}</div></div>`+navHTML();
   }
   app.innerHTML=patientHeader(s)+`<main>${body}<p class="note">Decision support only, following the KAMC RCC guideline draft (December 2026). The treating consultant and MDT make the final decision; record every step in TrakCare. Saved on this device only.</p></main>`;
   const on=document.querySelector('.steps .on');on&&on.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -982,7 +1015,7 @@ document.addEventListener('click',e=>{
  if(b.id==='ex'){const p={id:newId(),upd:Date.now(),name:'Example patient (sample data)',mrn:'000000',age:'52',sex:'m',refh:'Sample referring hospital',pres:'inc',hx:'Incidental right renal mass on ultrasound for abdominal pain.',ex:'Abdomen soft, no palpable mass.',ecog:'0',cfs:'2',asa:'2',bmi:'31',wt:'92',egfr:'78',crcl:'85',at:'xa',side:'r',lesion:'solid',size:'5.2',renal:'8',radrep:'5.2 cm enhancing right interpolar mass, no thrombus, no nodes, chest clear.'};db.push(p);save();open(p.id,'home');return}
  if(b.dataset.open){open(b.dataset.open);return}
  if(b.id==='back'){cur=null;tab='home';render();window.scrollTo(0,0);snap();return}
- if(b.dataset.tab){if(tab==='demo'&&b.dataset.tab!=='demo'&&!pat().name){toast('Enter the patient name first');$('name')?.focus();return}tab=b.dataset.tab;delArm=false;render();window.scrollTo(0,0);snap();return}
+ if(b.dataset.tab){pimp=null;if(tab==='demo'&&b.dataset.tab!=='demo'&&!pat().name){toast('Enter the patient name first');$('name')?.focus();return}tab=b.dataset.tab;delArm=false;render();window.scrollTo(0,0);snap();return}
  if(b.id==='pimpx'){pimp=null;render();return}
  if(b.id==='pimpundo'){const p=pat();for(const[k,v]of Object.entries(pimp.prev||{})){if(v===undefined)delete p[k];else p[k]=v}p.upd=Date.now();save();pimp=null;render();toast('Import undone');return}
  if(b.id==='pimpgo'){const p=pat();let n=0;pimp.items.forEach(it=>{if(it.on){p[it.id]=it.value;n++}});if(p.wt&&p.ht){const w=+p.wt,h=+p.ht;if(w>0&&h>0)p.bmi=(w/((h/100)**2)).toFixed(1)}p.upd=Date.now();save();pimp=null;render();toast(`${n} item${n===1?'':'s'} filled in`);return}
