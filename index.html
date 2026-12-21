@@ -932,16 +932,20 @@ async function runPatientImport(f){
   const p=pat();
   pimp.items=Object.entries(o).filter(([k])=>ALL.some(x=>x.id===k)||k==='bmi').map(([id,value])=>{const x=ALL.find(f=>f.id===id);const cur=p[id];return{id,label:x?x.l:id,value,cur,on:cur==null||cur===''||cur===false||cur===DEF[id]}});
   if(pimp.text){const field=/impression|findings|ct |mri |ultrasound|radiolog/i.test(pimp.text)?'radrep':'hx';pimp.items.push({id:field,label:(field==='radrep'?'Radiology report':'History')+' (full imported text)',value:pimp.text.trim().slice(0,4000),cur:p[field],on:!p[field]})}
-  pimp.status=pimp.items.length?`Found ${pimp.items.length} item${pimp.items.length===1?'':'s'} in ${f.name}. Check them, then tap Fill in.`:'Nothing recognisable was found. Try a clearer photo, or a typed report.';
+  // fill straight in; keep the old values so it can be undone
+  const prev={};pimp.items.forEach(it=>{prev[it.id]=p[it.id];p[it.id]=(it.id==='hx'||it.id==='radrep')&&p[it.id]?p[it.id]+'\n\n'+it.value:it.value});
+  if(p.wt&&p.ht){const w=+p.wt,h=+p.ht;if(w>0&&h>0){prev.bmi=prev.bmi??p.bmi;p.bmi=(w/((h/100)**2)).toFixed(1)}}
+  if(pimp.items.length){p.upd=Date.now();save()}
+  pimp.prev=pimp.items.length?prev:null;
+  pimp.status=pimp.items.length?`Filled in ${pimp.items.length} item${pimp.items.length===1?'':'s'} from ${f.name}. Change any field directly if needed.`:'Nothing recognisable was found. Try a clearer photo, or a typed report.';
  }catch(e){pimp.status=e.message||'Could not read the file.';pimp.items=[]}
  render();
 }
 function pimpHTML(){
- const box=`<div class="card clinic"><h3>Import from photo or file</h3><p>Take a photo of a clinic note, referral, radiology or pathology report, or choose a PDF, text, Excel or CSV file. The app reads it <b>on this phone</b> and fills in what it finds. Nothing is uploaded.</p><div class="bar"><label class="btn pri">📷 Photo or file<input type="file" id="f_pat" accept="image/*,.pdf,.txt,.csv,.xlsx,.xls,text/plain" hidden></label></div>`;
+ const box=`<div class="card clinic"><h3>Import from photo or file</h3><p>Take a photo of a clinic note, referral, radiology or pathology report, or choose a PDF, text, Excel or CSV file. The app reads it <b>on this phone</b> and fills in the fields straight away. Nothing is uploaded.</p><div class="bar"><label class="btn pri">📷 Photo or file<input type="file" id="f_pat" accept="image/*,.pdf,.txt,.csv,.xlsx,.xls,text/plain" hidden></label></div>`;
  if(!pimp)return box+'</div>';
  let h=box+`<p id="pimpst" class="hint" style="font-weight:600">${esc(pimp.status)}</p>`;
- if(pimp.items.length){h+=`<ul class="ck">${pimp.items.map((it,i)=>`<li><label><input type="checkbox" data-pi="${i}"${it.on?' checked':''}> <span><b>${esc(it.label)}:</b> ${esc(it.id==='hx'||it.id==='radrep'?it.value.slice(0,140)+(it.value.length>140?'…':''):showVal(it.id,it.value))}${it.cur&&it.cur!==DEF[it.id]&&String(it.cur)!==String(it.value)?` <span class="hint">(now: ${esc(showVal(it.id,it.cur).slice(0,40))})</span>`:''}</span></label></li>`).join('')}</ul>
- <div class="bar"><button type="button" class="pri" id="pimpgo">Fill in ${pimp.items.filter(x=>x.on).length} item${pimp.items.filter(x=>x.on).length===1?'':'s'}</button><button type="button" id="pimpx">Cancel</button></div><p class="hint">Always check imported values against the source document.</p>`}
+ if(pimp.prev)h+=`<p class="hint">${esc(pimp.items.map(it=>it.label.replace(/ \(.*\)$/,'')).join(', '))}</p><div class="bar"><button type="button" id="pimpundo">Undo import</button><button type="button" id="pimpx">Done</button></div><p class="hint">Always check imported values against the source document.</p>`;
  return h+'</div>';
 }
 let summary='';
@@ -980,6 +984,7 @@ document.addEventListener('click',e=>{
  if(b.id==='back'){cur=null;tab='home';render();window.scrollTo(0,0);snap();return}
  if(b.dataset.tab){if(tab==='demo'&&b.dataset.tab!=='demo'&&!pat().name){toast('Enter the patient name first');$('name')?.focus();return}tab=b.dataset.tab;delArm=false;render();window.scrollTo(0,0);snap();return}
  if(b.id==='pimpx'){pimp=null;render();return}
+ if(b.id==='pimpundo'){const p=pat();for(const[k,v]of Object.entries(pimp.prev||{})){if(v===undefined)delete p[k];else p[k]=v}p.upd=Date.now();save();pimp=null;render();toast('Import undone');return}
  if(b.id==='pimpgo'){const p=pat();let n=0;pimp.items.forEach(it=>{if(it.on){p[it.id]=it.value;n++}});if(p.wt&&p.ht){const w=+p.wt,h=+p.ht;if(w>0&&h>0)p.bmi=(w/((h/100)**2)).toFixed(1)}p.upd=Date.now();save();pimp=null;render();toast(`${n} item${n===1?'':'s'} filled in`);return}
  if(b.classList.contains('pick')){const p=pat();p['t_'+b.dataset.k]=!p['t_'+b.dataset.k];p.upd=Date.now();save();render();return}
  if(b.id==='del'){if(!delArm){delArm=true;render();return}db=db.filter(p=>p.id!==cur);save();cur=null;delArm=false;render();toast('Patient deleted');return}
