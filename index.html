@@ -45,6 +45,7 @@ legend{font-weight:700;font-size:17px;padding-right:8px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 12px}
 label{display:flex;flex-direction:column;font-size:14px;color:var(--mute);gap:3px}
 label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:15px;min-height:44px;grid-column:1/-1}
+input[readonly]{background:transparent;font-weight:600}
 input,select,textarea{font:inherit;font-size:16px;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);width:100%}
 input[type=checkbox]{width:22px;height:22px;min-height:0;flex:none;accent-color:var(--band)}
 .wide{grid-column:1/-1}
@@ -145,8 +146,10 @@ const F=[
   {id:'hx',l:'History (free text)',t:'area',w:1},{id:'ex',l:'Examination findings (free text)',t:'area',w:1},
   {id:'bleed',l:'Haemodynamically unstable bleeding from a renal mass',t:'chk'}]},
  {tab:'clin',s:'Performance and fitness',f:[
-  {id:'ecog',l:'ECOG (0–4)',t:'num'},{id:'cfs',l:'Clinical Frailty Scale (1–9)',t:'num'},
-  {id:'asa',l:'ASA class',t:'num'},{id:'bmi',l:'BMI',t:'num'},{id:'wt',l:'Weight (kg)',t:'num'},
+  {id:'ecog',l:'ECOG performance status',t:'sel',w:1,o:[['','—'],['0','0 · Fully active, no restriction'],['1','1 · Restricted in strenuous activity, can do light work'],['2','2 · Self-care, up > 50% of waking hours, unable to work'],['3','3 · Limited self-care, in bed or chair > 50% of waking hours'],['4','4 · Completely disabled, no self-care']]},
+  {id:'cfs',l:'Clinical Frailty Scale',t:'sel',w:1,o:[['','—'],['1','1 · Very fit'],['2','2 · Fit, no active disease'],['3','3 · Managing well, medical problems controlled'],['4','4 · Living with very mild frailty, slowed up'],['5','5 · Mild frailty, help with higher-order activities'],['6','6 · Moderate frailty, help outside and with bathing'],['7','7 · Severe frailty, dependent for personal care'],['8','8 · Very severe frailty, approaching end of life'],['9','9 · Terminally ill, life expectancy < 6 months']]},
+  {id:'asa',l:'ASA physical status',t:'sel',w:1,o:[['','—'],['1','I · Healthy patient'],['2','II · Mild systemic disease'],['3','III · Severe systemic disease'],['4','IV · Severe systemic disease, constant threat to life'],['5','V · Moribund, not expected to survive without surgery']]},
+  {id:'wt',l:'Weight (kg)',t:'num'},{id:'ht',l:'Height (cm)',t:'num'},{id:'bmi',l:'BMI (calculated)',t:'calc'},
   {id:'smoke',l:'Smoking',t:'sel',o:[['','—'],['never','Never'],['ex','Ex-smoker'],['cur','Current']]},
   {id:'fit',l:'Fit for surgery?',t:'sel',o:[['y','Yes'],['n','No']]},
   {id:'cardiac',l:'Cardiac disease (IHD, heart failure, arrhythmia, valve)',t:'chk'},
@@ -215,7 +218,7 @@ const F=[
   {id:'fuov',l:'Follow-up risk group',t:'sel',w:1,o:[['','As calculated'],['Low','Low (MDT decision)'],['Intermediate','Intermediate (MDT decision)'],['High','High (MDT decision)']]}]},
  {tab:'fu',s:'Metastatic disease status',sh:M1,f:[
   {id:'mstat',l:'Current situation',t:'sel',w:1,o:[['on','On systemic therapy'],['ned','No evidence of disease (complete response or metastasectomy)'],['brk','Treatment break / stopped'],['bsc','Best supportive care']]},
-  {id:'mdate',l:'Date of current status',t:'date'},{id:'mecog',l:'ECOG now (0–4)',t:'num'},
+  {id:'mdate',l:'Date of current status',t:'date'},{id:'mecog',l:'ECOG now',t:'sel',w:1,o:[['','—'],['0','0 · Fully active, no restriction'],['1','1 · Restricted in strenuous activity, can do light work'],['2','2 · Self-care, up > 50% of waking hours, unable to work'],['3','3 · Limited self-care, in bed or chair > 50% of waking hours'],['4','4 · Completely disabled, no self-care']]},
   {id:'mprog',l:'Progression or significant toxicity now',t:'chk'}]}
 ];
 const ALL=F.flatMap(g=>g.f).filter(x=>x.t!=='hd');
@@ -549,6 +552,7 @@ const fieldHTML=(x,s)=>{
  if(x.t==='hd')return `<p class="sub">${esc(x.l)}</p>`;
  if(x.t==='chk')return `<label class="chk"><input type="checkbox" id="${x.id}"${v?' checked':''}> ${esc(x.l)}</label>`;
  const cls=x.w?' class="wide"':'';
+ if(x.t==='calc')return `<label>${esc(x.l)}<input id="${x.id}" value="${esc(v)}" readonly tabindex="-1" placeholder="from weight and height"></label>`;
  if(x.t==='area')return `<label class="wide">${esc(x.l)}<textarea id="${x.id}" rows="3">${esc(v)}</textarea></label>`;
  if(x.t==='sel')return `<label${cls}>${esc(x.l)}<select id="${x.id}">${x.o.map(([o,t])=>`<option value="${esc(o)}"${o===v?' selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
  return `<label${cls}>${esc(x.l)}<input type="${x.t==='num'?'number" inputmode="decimal" step="any':x.t}" id="${x.id}" value="${esc(v)}"></label>`;
@@ -662,7 +666,9 @@ const onField=e=>{
  const p=pat();if(!p)return;
  if(t.dataset.ck!=null){p.ck={...(p.ck||{}),[t.dataset.ck]:t.checked};p.upd=Date.now();save();summary=compute(st(p)).txt;return}
  const x=ALL.find(f=>f.id===t.id);if(!x)return;
- p[x.id]=x.t==='chk'?t.checked:t.value;p.upd=Date.now();save();
+ p[x.id]=x.t==='chk'?t.checked:t.value;
+ if(x.id==='wt'||x.id==='ht'){const w=num(p.wt),h=num(p.ht);p.bmi=w>0&&h>0?(w/((h/100)**2)).toFixed(1):'';const b=$('bmi');if(b)b.value=p.bmi}
+ p.upd=Date.now();save();
  if(x.t==='text'||x.t==='area'||x.t==='num'||x.t==='date'){
   // typing: refresh without rebuilding the field being typed in, unless the page depends on it
   clearTimeout(dirty);dirty=setTimeout(()=>render(true),e.type==='change'?0:350);
